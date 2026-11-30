@@ -5,7 +5,7 @@ This file is refreshed daily by the scheduled workflow from the GitHub Docs sour
 Run `node bin/update-official-docs.js` to refresh it manually.
 
 <!-- official-updates:start -->
-Updated: 2026-11-29T06:30:26.487Z
+Updated: 2026-11-30T06:42:49.423Z
 
 ### GitHub Docs
 
