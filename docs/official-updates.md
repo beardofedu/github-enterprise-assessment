@@ -5,15 +5,15 @@ This file is refreshed daily by the scheduled workflow from the GitHub Docs sour
 Run `node bin/update-official-docs.js` to refresh it manually.
 
 <!-- official-updates:start -->
-Updated: 2026-12-03T06:44:17.229Z
+Updated: 2026-12-04T06:31:58.064Z
 
 ### GitHub Docs
 
-- [Merge pull request #47169 from github/repo-sync](https://github.com/github/docs/commit/3307f9dad9f9392d39c84fdb612f0c4046bbcc41) — 2026-12-02
-- [Document Copilot text watermarking on supported models page (#64950)](https://github.com/github/docs/commit/d5ff57e1e1634c11d2f158b6e08ce336a627f16e) — 2026-12-02
-- [Document SHA-256 repositories (public preview) (#64844)](https://github.com/github/docs/commit/57a07771c77304466fb98cd7d42d2b670ee1d1d3) — 2026-12-02
-- [Document token counts in the AI usage REST API (#64490)](https://github.com/github/docs/commit/8f9e22d1c31a9980c84f25134316e78a9cf6fec6) — 2026-12-02
-- [Merge pull request #47167 from github/repo-sync](https://github.com/github/docs/commit/96919efb3f4b6dab4177f2e977669229eda5941d) — 2026-12-02
+- [Merge pull request #47185 from github/repo-sync](https://github.com/github/docs/commit/c6821311120f69980bf7a6964d116d7bb11eb68d) — 2026-12-03
+- [Document GitHub Actions dispatch disabled error (#64614)](https://github.com/github/docs/commit/7628bf6963406e927980dcb6c317fa7b2dcbc7b4) — 2026-12-03
+- [Merge pull request #64990 from github/repo-sync](https://github.com/github/docs/commit/f3bb60662112df69f54bcfcb4554cfd9921f23f2) — 2026-12-03
+- [Merge pull request #47181 from github/repo-sync](https://github.com/github/docs/commit/b54b5447c0b107279a7338bcd209c4dba05d7598) — 2026-12-03
+- [Warn that patch rollback fails when the later release updated Elasticsearch (#64981)](https://github.com/github/docs/commit/dab59145aeaa4d8b8bc4b86b32974dd5aff8502f) — 2026-12-03
 
 ### GitHub Changelog
 
