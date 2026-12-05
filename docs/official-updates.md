@@ -5,15 +5,15 @@ This file is refreshed daily by the scheduled workflow from the GitHub Docs sour
 Run `node bin/update-official-docs.js` to refresh it manually.
 
 <!-- official-updates:start -->
-Updated: 2026-12-04T06:31:58.064Z
+Updated: 2026-12-05T06:29:47.944Z
 
 ### GitHub Docs
 
-- [Merge pull request #47185 from github/repo-sync](https://github.com/github/docs/commit/c6821311120f69980bf7a6964d116d7bb11eb68d) — 2026-12-03
-- [Document GitHub Actions dispatch disabled error (#64614)](https://github.com/github/docs/commit/7628bf6963406e927980dcb6c317fa7b2dcbc7b4) — 2026-12-03
-- [Merge pull request #64990 from github/repo-sync](https://github.com/github/docs/commit/f3bb60662112df69f54bcfcb4554cfd9921f23f2) — 2026-12-03
-- [Merge pull request #47181 from github/repo-sync](https://github.com/github/docs/commit/b54b5447c0b107279a7338bcd209c4dba05d7598) — 2026-12-03
-- [Warn that patch rollback fails when the later release updated Elasticsearch (#64981)](https://github.com/github/docs/commit/dab59145aeaa4d8b8bc4b86b32974dd5aff8502f) — 2026-12-03
+- [Merge pull request #47200 from github/repo-sync](https://github.com/github/docs/commit/65078419f0c9041fbb2540a2d561b490af7d558c) — 2026-12-04
+- [Document per-user pull_requests object in Copilot usage metrics (#64811)](https://github.com/github/docs/commit/7407955767a5de6648b347c2dcd9cd038ff07c1c) — 2026-12-04
+- [Remove /_req-headers endpoint and data: from script-src (#64960)](https://github.com/github/docs/commit/c5f8824e361471e76d693f5a97c3a81c62d62223) — 2026-12-04
+- [Move ready to merge PRs to Done on the review board (#64982)](https://github.com/github/docs/commit/b56de7b24ad68d915381655c3dac6c510a2cbf7b) — 2026-12-04
+- [Correct reordered ifversion in fr and ko code scanning intros (#64986)](https://github.com/github/docs/commit/0b1b2eb461644b04aa714bc4a4df87ee1496f209) — 2026-12-04
 
 ### GitHub Changelog
 
