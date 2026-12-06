@@ -242,7 +242,7 @@ function breakdownSections(control) {
   if (sampled) {
     const assessed = items.filter((item) => item.status !== 'unknown').length;
     const strategy = data.meta.sampleStrategy ? ` Strategy: ${data.meta.sampleStrategy}${data.meta.sampleSeed ? ` (seed: ${data.meta.sampleSeed})` : ''}.` : '';
-    notices.push(`${assessed} of ${items.length} known repositories were assessed. Other collected repositories are listed as not assessed.${strategy} The sample may not represent the entire enterprise.`);
+    notices.push(`Only sampled repositories were assessed. ${assessed} of ${items.length} known repositories were assessed. Other collected repositories are listed as not assessed.${strategy} The sample may not represent the entire enterprise.`);
   }
   if (truncated) notices.push('Repository inventory was truncated by --max-repos. Increase the limit and recollect to include the rest.');
   if (unavailable.length) notices.push(`Repository inventory unavailable for: ${unavailable.join(', ')}.`);
