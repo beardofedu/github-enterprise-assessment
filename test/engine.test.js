@@ -110,7 +110,7 @@ test('repository breakdown distinguishes disabled settings from missing evidence
     unavailable: { repos: { ok: false, error: 'Access denied' } },
   } };
   const result = checks['SEC-02'](evidence);
-  assert.match(result.finding, /^1 of 3 active repositories/);
+  assert.match(result.finding, /^1 of 2 active repositories/);
   const breakdown = result.details.breakdown;
   assert.deepEqual(breakdown.items.map(({ name, status }) => ({ name, status })), [
     { name: 'acme/enabled', status: 'pass' },
@@ -118,10 +118,38 @@ test('repository breakdown distinguishes disabled settings from missing evidence
     { name: 'acme/missing-feature', status: 'unknown' },
     { name: 'acme/missing-settings', status: 'unknown' },
   ]);
-  assert.match(breakdown.items[2].note, /counted as not enabled/);
+  assert.match(breakdown.items[2].note, /excluded from the score/);
   assert.match(breakdown.items[3].note, /excluded from the score/);
   assert.equal(breakdown.truncated, true);
   assert.deepEqual(breakdown.unavailable, ['unavailable']);
+});
+
+test('identity provider absence requires both SAML and OIDC evidence', () => {
+  const evidence = { enterprise: { saml: { ok: true, data: false }, oidc: { ok: false, error: 'Access denied' } } };
+  assert.equal(checks['GOV-01'](evidence).status, 'unknown');
+  evidence.enterprise.oidc = { ok: true, data: false };
+  assert.equal(checks['GOV-01'](evidence).status, 'fail');
+  evidence.enterprise.oidc.data = true;
+  assert.equal(checks['GOV-01'](evidence).status, 'pass');
+});
+
+test('missing repository feature statuses are excluded, not treated as disabled', () => {
+  const evidence = { orgs: { acme: { repos: { ok: true, data: { items: [
+    { name: 'enabled', security_and_analysis: { secret_scanning: { status: 'enabled' } } },
+    { name: 'unknown', security_and_analysis: {} },
+  ] } } } } };
+  const result = checks['SEC-01'](evidence);
+  assert.equal(result.status, 'pass');
+  assert.match(result.finding, /^1 of 1 active repositories/);
+  evidence.orgs.acme.repos.data.items.shift();
+  assert.equal(checks['SEC-01'](evidence).status, 'unknown');
+});
+
+test('code scanning default cannot be assessed without default configuration evidence', () => {
+  const org = { securityConfigurations: { ok: true, data: [{ code_scanning_default_setup: 'enabled' }] }, securityConfigurationDefaults: { ok: false, error: 'Access denied' } };
+  const result = checks['SEC-04']({ orgs: { acme: org } });
+  assert.equal(result.status, 'unknown');
+  assert.match(result.finding, /Access denied/);
 });
 
 test('sampled repository breakdown marks denied and unsampled checks as unassessed', () => {
@@ -142,6 +170,66 @@ test('sampled repository breakdown marks denied and unsampled checks as unassess
     { name: 'acme/unsampled', status: 'unknown', note: 'Not included in the repository sample.' },
   ]);
   assert.equal(result.details.breakdown.sampled, true);
+});
+
+test('entity evidence coverage distinguishes assessed controls from partial scope', () => {
+  const evidence = { orgs: {
+    enabled: { settings: { ok: true, data: { default_repository_permission: 'read' } } },
+    unavailable: { settings: { ok: false, error: 'Access denied' } },
+  } };
+  const assessment = assess({ rubric, evidence });
+  const control = byId(assessment, 'GOV-05');
+  assert.equal(control.status, 'pass');
+  assert.deepEqual(control.evidenceCoverage, {
+    kind: 'organization', assessed: 1, knownTotal: 2, percentage: 50,
+    sampled: false, truncated: false, unavailable: [], organizationInventoryUnavailable: false,
+  });
+  assert.match(renderMarkdown(assessment), /Evidence: 1\/2 known applicable organizations assessed/);
+  assert.equal(byId(assessment, 'GOV-11').evidenceCoverage, null);
+});
+
+test('failed organization discovery flags organization and repository coverage without changing counts', () => {
+  const evidence = { meta: { enterprise: 'example', orgDiscovery: { ok: false, source: 'enterprise', error: 'Access denied' } }, orgs: {
+    acme: {
+      settings: { ok: true, data: { default_repository_permission: 'read' } },
+      repos: { ok: true, data: { truncated: false, items: [{ name: 'one', security_and_analysis: { secret_scanning_push_protection: { status: 'enabled' } } }] } },
+    },
+  } };
+  const assessment = assess({ rubric, evidence });
+  for (const id of ['GOV-05', 'SEC-02']) {
+    const coverage = byId(assessment, id).evidenceCoverage;
+    assert.equal(coverage.assessed, 1);
+    assert.equal(coverage.knownTotal, 1);
+    assert.equal(coverage.percentage, 100);
+    assert.equal(coverage.organizationInventoryUnavailable, true);
+    const row = renderMarkdown(assessment).split('\n').find((line) => line.startsWith(`| ${id} `));
+    assert.match(row, /organization inventory unavailable/);
+  }
+  assert.equal(assessment.meta.organizationInventoryUnavailable, true);
+  assert.match(renderMarkdown(assessment), /\*\*Organization inventory unavailable:\*\*/);
+  assert.equal(byId(assessment, 'GOV-11').evidenceCoverage, null);
+  const empty = assess({ rubric, evidence: { ...evidence, orgs: {} } });
+  assert.match(renderMarkdown(empty), /\*\*Organization inventory unavailable:\*\*/);
+  for (const orgDiscovery of [undefined, { ok: true, source: 'enterprise' }, { ok: true, source: 'cli' }]) {
+    const known = assess({ rubric, evidence: { ...evidence, meta: { orgDiscovery } } });
+    assert.equal(known.meta.organizationInventoryUnavailable, false);
+    assert.equal(byId(known, 'GOV-05').evidenceCoverage.organizationInventoryUnavailable, false);
+    assert.doesNotMatch(renderMarkdown(known), /organization inventory unavailable/i);
+  }
+});
+
+test('entity evidence coverage flags unknown repository inventory and sampling', () => {
+  const evidence = { orgs: {
+    acme: { repos: { ok: true, data: { truncated: true, items: [{ name: 'one' }, { name: 'two' }] } }, repoSample: { ok: true, data: [{ name: 'one', codeowners: { ok: true, data: true } }] } },
+    denied: { repos: { ok: false, error: 'Access denied' } },
+  } };
+  const c = byId(assess({ rubric, evidence }), 'COL-01').evidenceCoverage;
+  assert.equal(c.assessed, 1);
+  assert.equal(c.knownTotal, 2);
+  assert.equal(c.percentage, 50);
+  assert.equal(c.sampled, true);
+  assert.equal(c.truncated, true);
+  assert.deepEqual(c.unavailable, ['denied']);
 });
 
 test('ARC-01 is not applicable without self-hosted runners', () => {

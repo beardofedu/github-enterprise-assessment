@@ -27,6 +27,8 @@ export function renderMarkdown(a) {
   lines.push('## Summary', '');
   const o = a.overall;
   lines.push(`**Overall score: ${o.score ?? 'n/a'} / 100** — ${o.maturity ? `Level ${o.maturity.level} (${o.maturity.name})` : 'insufficient data'}. ${o.assessedControls} of ${o.applicableControls} applicable controls assessed (${o.coverage}% coverage).`, '');
+  lines.push('Control coverage is not entity-level evidence coverage. Individual controls show known assessed organizations or repositories; unavailable or truncated inventories may make the true scope larger.', '');
+  if (a.meta.organizationInventoryUnavailable) lines.push('**Organization inventory unavailable:** Discovery failed, so the collected organizations and their repositories may not represent the full scope.', '');
   const sampledControls = a.controls.filter((c) => c.details?.breakdown?.sampled);
   if (sampledControls.length) {
     lines.push(`**Sampling limitation:** Controls ${sampledControls.map((c) => c.id).join(', ')} use sampled repositories when assessed automatically. The sample may not represent the entire enterprise.`, '');
@@ -69,7 +71,11 @@ export function renderMarkdown(a) {
   }
 
   lines.push('## All controls', '', '| Control | Pillar | Source | Status | Finding |', '|---|---|---|---|---|');
-  for (const c of a.controls) lines.push(`| ${c.id} ${cell(c.title)} | ${pillarName(c.pillar)} | ${c.source} | ${STATUS_ICON[c.status]} ${c.status} | ${cell(c.finding)}${c.notes ? ` _Notes: ${cell(c.notes)}_` : ''} |`);
+  for (const c of a.controls) {
+    const e = c.evidenceCoverage;
+    const scope = e ? ` _Evidence: ${e.assessed}/${e.knownTotal} known applicable ${e.kind === 'repository' ? 'repositories' : 'organizations'} assessed${e.sampled ? '; sampled' : ''}${e.truncated ? '; inventory truncated' : ''}${e.unavailable.length ? '; some inventories unavailable' : ''}${e.organizationInventoryUnavailable ? '; organization inventory unavailable' : ''}._` : '';
+    lines.push(`| ${c.id} ${cell(c.title)} | ${pillarName(c.pillar)} | ${c.source} | ${STATUS_ICON[c.status]} ${c.status} | ${cell(c.finding)}${scope}${c.notes ? ` _Notes: ${cell(c.notes)}_` : ''} |`);
+  }
   lines.push('');
   return lines.join('\n');
 }
