@@ -343,19 +343,101 @@ function rationale(c) {
   return `${c.benefits ? `<div class="rationale"><strong>Why implement it:</strong> ${esc(c.benefits)}</div>` : ''}${c.considerations ? `<div class="rationale"><strong>Considerations / when it may not fit:</strong> ${esc(c.considerations)}</div>` : ''}`;
 }
 
+let priorityInputs = Object.create(null);
+let priorityOrder = 'default';
+let priorityStorageError = '';
+function priorityStorageKey() {
+  return `assessment-priority:${JSON.stringify([data.meta.apiUrl, data.meta.enterprise, [...data.meta.organizations].sort()])}`;
+}
+function priorityFieldStorageKey(id, field) {
+  return `${priorityStorageKey()}:${JSON.stringify([id, field])}`;
+}
+function loadPriorityInputs() {
+  try {
+    const saved = localStorage.getItem(priorityStorageKey());
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Invalid saved priorities');
+      for (const [id, value] of Object.entries(parsed)) {
+        if (!value || typeof value !== 'object') continue;
+        const impact = ['1', '2', '3'].includes(value.impact) ? value.impact : '';
+        const effort = ['1', '2', '3'].includes(value.effort) ? value.effort : '';
+        priorityInputs[id] = { impact, effort };
+      }
+    }
+    for (const control of data.controls) {
+      for (const field of ['impact', 'effort']) {
+        const value = localStorage.getItem(priorityFieldStorageKey(control.id, field));
+        if (value !== null) {
+          priorityInputs[control.id] = { ...priorityInputs[control.id], [field]: ['1', '2', '3'].includes(value) ? value : '' };
+        }
+      }
+    }
+  } catch {
+    priorityStorageError = 'Priority inputs could not be loaded from browser storage.';
+  }
+}
+function savePriorityInput(id, field, value) {
+  try {
+    localStorage.setItem(priorityFieldStorageKey(id, field), value);
+    priorityStorageError = '';
+  } catch {
+    priorityStorageError = 'Priority inputs could not be saved in this browser; changes last only until the page closes.';
+  }
+}
+function priorityEvidence(control) {
+  if (control?.source === 'manual' || control?.source === 'manual-override') {
+    return 'Confidence: assessor-provided; entity scope not measured.';
+  }
+  const b = control?.details?.breakdown;
+  if (!b) return 'Confidence and affected entity scope are not measured.';
+  const affected = b.items.filter((item) => item.status === 'fail' || item.status === 'partial').length;
+  const limited = b.sampled || b.truncated || b.unavailable?.length || b.items.some((item) => item.status === 'unknown');
+  return `Known affected ${b.kind === 'repository' ? 'repositories' : 'organizations'}: ${affected}. Evidence confidence: ${limited ? 'limited by sampling or unavailable evidence' : 'available for collected entities only'}; enterprise scope may differ.`;
+}
+
 function renderImprovements() {
   const el = document.getElementById('tab-improvements');
   if (!data.improvements.length) { el.innerHTML = '<h2 class="h3">Improvement areas</h2><p class="color-fg-muted">No improvement areas identified among assessed controls.</p>'; return; }
-  const rows = data.improvements.map((c, i) => {
+  const improvements = [...data.improvements];
+  if (priorityOrder === 'quick-wins') {
+    const ratio = (item) => {
+      const input = priorityInputs[item.id];
+      return input?.impact && input?.effort ? Number(input.impact) / Number(input.effort) : -1;
+    };
+    improvements.sort((a, b) => ratio(b) - ratio(a) || b.priority - a.priority || a.id.localeCompare(b.id));
+  }
+  const rows = improvements.map((c, i) => {
     const control = data.controls.find((item) => item.id === c.id);
+    const input = priorityInputs[c.id] || {};
+    const options = (selected, labels) => `<option value="">Not set</option>${labels.map(([value, label]) => `<option value="${value}" ${selected === value ? 'selected' : ''}>${label}</option>`).join('')}`;
     return `<tr><td>${i + 1}</td><td><strong>${esc(c.id)}</strong><br>${esc(c.title)}</td><td>${esc(pillarName(c.pillar))}<br><span class="color-fg-muted text-small">${esc(c.area)}</span></td><td>${pill(c.status)}</td><td><span class="Label ${c.severity === 'High' ? 'Label--danger' : c.severity === 'Medium' ? 'Label--attention' : 'Label--secondary'}">${esc(c.severity)}</span></td>
-      <td>${findingText(control || c)}<div class="remediation"><strong>Recommendation:</strong> ${esc(c.remediation)}</div>${rationale(c)}<div class="implementation-actions">
+      <td>${findingText(control || c)}<div class="color-fg-muted text-small">${esc(priorityEvidence(control))}</div>
+        <div class="implementation-actions"><label>Impact for ${esc(c.id)} <select class="form-select" data-priority-id="${esc(c.id)}" data-priority-field="impact">${options(input.impact, [['1','Low'],['2','Medium'],['3','High']])}</select></label>
+        <label>Effort for ${esc(c.id)} <select class="form-select" data-priority-id="${esc(c.id)}" data-priority-field="effort">${options(input.effort, [['1','Low'],['2','Medium'],['3','High']])}</select></label></div>
+        <div class="remediation"><strong>Recommendation:</strong> ${esc(c.remediation)}</div>${rationale(c)}<div class="implementation-actions">
         <button class="btn btn-sm" type="button" data-task="${esc(c.id)}" aria-label="Download task for ${esc(c.id)}: ${esc(c.title)}">Download task</button>
         <span class="color-fg-muted text-small">Manual implementation or task export only</span>
         ${documentationLink(c.references)} ${implementationGuideLink()}</div></td></tr>`;
   }).join('');
-  el.innerHTML = `<h2 class="h3">Improvement areas</h2><p class="color-fg-muted">Ranked by priority (control weight × gap). Address High severity failures first. The dashboard only downloads tasks and never changes GitHub settings.</p><div class="table-wrap" role="region" aria-label="Improvement areas table" tabindex="0"><table><thead><tr><th scope="col">#</th><th scope="col">Control</th><th scope="col">Pillar</th><th scope="col">Status</th><th scope="col">Severity</th><th scope="col">Finding &amp; recommendation</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  el.innerHTML = `<h2 class="h3">Improvement areas</h2><p class="color-fg-muted">Default priority is control weight × gap. Optional quick-win ordering divides assessor impact by effort; items missing either input appear last. Scope and confidence are context, not inputs to this calculation. Inputs are saved only in this browser, not in exported reports.</p>
+    <label>Order improvements <select class="form-select" id="priority-order"><option value="default" ${priorityOrder === 'default' ? 'selected' : ''}>Default priority</option><option value="quick-wins" ${priorityOrder === 'quick-wins' ? 'selected' : ''}>Assessor quick wins</option></select></label>
+    <p class="color-fg-danger" role="alert" ${priorityStorageError ? '' : 'hidden'}>${esc(priorityStorageError)}</p>
+    <div class="table-wrap" role="region" aria-label="Improvement areas table" tabindex="0"><table><thead><tr><th scope="col">#</th><th scope="col">Control</th><th scope="col">Pillar</th><th scope="col">Status</th><th scope="col">Severity</th><th scope="col">Finding &amp; recommendation</th></tr></thead><tbody>${rows}</tbody></table></div>`;
   bindControlActions(el);
+  el.querySelector('#priority-order').addEventListener('change', (event) => {
+    priorityOrder = event.target.value;
+    renderImprovements();
+    el.querySelector('#priority-order').focus();
+  });
+  el.querySelectorAll('[data-priority-id]').forEach((select) => select.addEventListener('change', () => {
+    const id = select.dataset.priorityId;
+    const field = select.dataset.priorityField;
+    priorityInputs[id] = { ...priorityInputs[id], [field]: select.value };
+    savePriorityInput(id, field, select.value);
+    renderImprovements();
+    [...el.querySelectorAll('[data-priority-id]')].find((item) => item.dataset.priorityId === id && item.dataset.priorityField === field)?.focus();
+  }));
 }
 
 function renderControls() {
@@ -539,6 +621,7 @@ setupTheme();
       if (!response.ok) throw new Error('Assessment could not be loaded.');
       data = await response.json();
     }
+    loadPriorityInputs();
     renderActions(); renderSummary(); renderImprovements(); renderControls(); renderQuestionnaire(); renderGaps();
   } catch {
     const error = document.getElementById('load-error');

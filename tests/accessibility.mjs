@@ -295,6 +295,23 @@ try {
     await axe(page, `Desktop ${colorScheme}`);
     if (colorScheme === "light") await assertThemeSelector(page, colorScheme, true);
     const assessment = await (await fetch(`${url}/api/assessment`)).json();
+    if (colorScheme === "light") {
+      const selected = assessment.improvements[1];
+      const lower = assessment.improvements[0];
+      await page.getByLabel(`Impact for ${lower.id}`).selectOption("1");
+      await page.getByLabel(`Effort for ${lower.id}`).selectOption("3");
+      await page.getByLabel(`Impact for ${selected.id}`).selectOption("3");
+      await page.getByLabel(`Effort for ${selected.id}`).selectOption("1");
+      await page.getByLabel("Order improvements").selectOption("quick-wins");
+      assert.equal(await page.locator("#tab-improvements tbody tr").first().locator("[data-priority-id]").first().getAttribute("data-priority-id"), selected.id);
+      assert.equal(await page.locator("#tab-improvements tbody tr").nth(1).locator("[data-priority-id]").first().getAttribute("data-priority-id"), lower.id);
+      assert.match(await page.locator("#tab-improvements tbody tr").first().textContent(), /Confidence|confidence/);
+      await page.reload();
+      await page.locator("#tab-controls tbody tr").first().waitFor({ state: "attached" });
+      assert.equal(await page.getByLabel(`Impact for ${selected.id}`).inputValue(), "3");
+      assert.equal(await page.getByLabel(`Effort for ${selected.id}`).inputValue(), "1");
+      assert.equal(await page.getByLabel("Order improvements").inputValue(), "default");
+    }
     await assertPillarNavigation(page, assessment);
     await assertFindingDetails(page, assessment, colorScheme === "light");
     if (colorScheme === "light") await assertRepositoryAdminGuidance(page, assessment);
@@ -352,6 +369,35 @@ try {
     assert.equal(await imported.locator("textarea").inputValue(), "Imported review notes.");
     await page.close();
   }
+
+  const priorityContext = await browser.newContext();
+  const firstTab = await priorityContext.newPage();
+  await firstTab.goto(url);
+  const priorityAssessment = await (await fetch(`${url}/api/assessment`)).json();
+  const [first, second] = priorityAssessment.improvements;
+  await firstTab.evaluate(({ firstId, secondId }) => {
+    localStorage.setItem(priorityStorageKey(), JSON.stringify({
+      [firstId]: { impact: "1", effort: "2" }, [secondId]: { effort: "3" },
+    }));
+  }, { firstId: first.id, secondId: second.id });
+  await firstTab.reload();
+  const secondTab = await priorityContext.newPage();
+  await secondTab.goto(url);
+  assert.equal(await secondTab.getByLabel(`Impact for ${first.id}`).inputValue(), "1");
+  await firstTab.getByLabel(`Impact for ${first.id}`).selectOption("3");
+  await secondTab.getByLabel(`Effort for ${first.id}`).selectOption("1");
+  await secondTab.getByLabel(`Impact for ${second.id}`).selectOption("2");
+  await firstTab.reload();
+  assert.equal(await firstTab.getByLabel(`Impact for ${first.id}`).inputValue(), "3");
+  assert.equal(await firstTab.getByLabel(`Effort for ${first.id}`).inputValue(), "1");
+  assert.equal(await firstTab.getByLabel(`Impact for ${second.id}`).inputValue(), "2");
+  assert.equal(await firstTab.getByLabel(`Effort for ${second.id}`).inputValue(), "3");
+  await firstTab.getByLabel(`Impact for ${first.id}`).selectOption("");
+  await secondTab.reload();
+  assert.equal(await secondTab.getByLabel(`Impact for ${first.id}`).inputValue(), "");
+  assert.equal(await secondTab.getByLabel(`Effort for ${first.id}`).inputValue(), "1");
+  assert.equal(await secondTab.getByLabel(`Impact for ${second.id}`).inputValue(), "2");
+  await priorityContext.close();
 
   const reportResponse = await fetch(`${url}/api/report.html`);
   if (!reportResponse.ok) throw new Error("HTML report could not be downloaded.");
@@ -420,6 +466,22 @@ try {
   assert.deepEqual(await unknownHeading.locator("..").locator("li").allTextContents(), [
     "octo-platform — Access denied", "octo-retail — Access denied",
   ]);
+  await gapDialog.getByRole("button", { name: "Close", exact: true }).click();
+  const overridden = assess({ rubric: loadRubric(), evidence, answers: { "GOV-02": "no", "GOV-11": "no" } });
+  const overrideControl = overridden.controls.find((control) => control.id === "GOV-02");
+  assert.equal(overrideControl.source, "manual-override");
+  assert.ok(overrideControl.details.breakdown);
+  await gaps.evaluate((nextData) => { data = nextData; renderImprovements(); }, overridden);
+  await gaps.getByRole("tab", { name: "Improvement areas" }).click();
+  for (const id of ["GOV-02", "GOV-11"]) {
+    const row = gaps.locator("#tab-improvements tbody tr").filter({ has: gaps.locator("strong", { hasText: id }) });
+    assert.match(await row.textContent(), /Confidence: assessor-provided; entity scope not measured\./);
+    assert.doesNotMatch(await row.textContent(), /Known affected (organizations|repositories):/);
+  }
+  const automated = overridden.controls.find((control) => control.id === "SEC-02");
+  const affected = automated.details.breakdown.items.filter((item) => item.status === "fail" || item.status === "partial").length;
+  const automatedRow = gaps.locator("#tab-improvements tbody tr").filter({ has: gaps.locator("strong", { hasText: "SEC-02" }) });
+  assert.match(await automatedRow.textContent(), new RegExp(`Known affected repositories: ${affected}\\.`));
   await gaps.close();
 
   const narrow = await browser.newPage({ viewport: { width: 390, height: 844 }, colorScheme: "light" });
