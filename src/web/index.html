@@ -227,6 +227,14 @@ function findingText(control) {
   return `<button class="btn-link finding-link" type="button" data-breakdown="${esc(control.id)}" aria-haspopup="dialog" aria-label="${esc(control.finding)} View ${entities}.">${esc(control.finding)}</button>`;
 }
 
+function evidenceCoverageText(control) {
+  const c = control.evidenceCoverage;
+  if (!c) return '';
+  const name = c.kind === 'repository' ? 'repositories' : 'organizations';
+  const limitations = [c.sampled ? 'sampled' : '', c.truncated ? 'inventory truncated' : '', c.unavailable.length ? 'some inventories unavailable' : ''].filter(Boolean);
+  return `<div class="color-fg-muted text-small">Evidence coverage: ${c.assessed}/${c.knownTotal} known applicable ${name} assessed${c.percentage == null ? '' : ` (${c.percentage}%)`}${limitations.length ? `; ${esc(limitations.join(', '))}` : ''}. Counts exclude unknown inventory.</div>`;
+}
+
 let detailsControl = null;
 
 function breakdownSections(control) {
@@ -310,7 +318,7 @@ function renderSummary() {
   const cards = [`<article class="Box p-3"><h2 class="h5 mt-0">Overall score</h2><div class="score">${o.score ?? '—'}</div>
     ${scoreProgress('Overall', o.score)}
     <p class="mb-1">${o.maturity ? `Level ${o.maturity.level}: ${esc(o.maturity.name)}` : 'Not enough data'}</p>
-    <p class="color-fg-muted text-small mb-0">${o.assessedControls}/${o.applicableControls} controls assessed (${o.coverage}% coverage)</p></article>`];
+    <p class="color-fg-muted text-small mb-0">${o.assessedControls}/${o.applicableControls} controls assessed (${o.coverage}% control coverage). Entity-level evidence coverage appears on individual controls.</p></article>`];
   for (const p of data.pillars) {
     cards.push(`<article class="Box p-3 pillar-card"><div class="d-flex flex-justify-between flex-items-center"><h2 class="h5 m-0"><button class="btn-link pillar-card-action" type="button" data-pillar="${esc(p.id)}" aria-controls="tab-controls" aria-label="View ${esc(p.name)} controls">${esc(p.name)}</button></h2><span class="score">${p.score ?? '—'}</span></div>
       ${scoreProgress(p.name, p.score)}
@@ -340,7 +348,7 @@ function renderImprovements() {
   const rows = data.improvements.map((c, i) => {
     const control = data.controls.find((item) => item.id === c.id);
     return `<tr><td>${i + 1}</td><td><strong>${esc(c.id)}</strong><br>${esc(c.title)}</td><td>${esc(pillarName(c.pillar))}<br><span class="color-fg-muted text-small">${esc(c.area)}</span></td><td>${pill(c.status)}</td><td><span class="Label ${c.severity === 'High' ? 'Label--danger' : c.severity === 'Medium' ? 'Label--attention' : 'Label--secondary'}">${esc(c.severity)}</span></td>
-      <td>${findingText(control || c)}<div class="remediation"><strong>Recommendation:</strong> ${esc(c.remediation)}</div>${rationale(c)}<div class="implementation-actions">
+      <td>${findingText(control || c)}${evidenceCoverageText(control || c)}<div class="remediation"><strong>Recommendation:</strong> ${esc(c.remediation)}</div>${rationale(c)}<div class="implementation-actions">
         <button class="btn btn-sm" type="button" data-task="${esc(c.id)}" aria-label="Download task for ${esc(c.id)}: ${esc(c.title)}">Download task</button>
         <span class="color-fg-muted text-small">Manual implementation or task export only</span>
         ${documentationLink(c.references)} ${implementationGuideLink()}</div></td></tr>`;
@@ -360,7 +368,7 @@ function renderControls() {
     <span class="color-fg-muted" id="control-count" role="status" aria-live="polite">${rows.length} controls</span></div>
     <div class="table-wrap" role="region" aria-label="Controls table" tabindex="0"><table><thead><tr><th scope="col">Control</th><th scope="col">Pillar / area</th><th scope="col">Type</th><th scope="col">Weight</th><th scope="col">Status</th><th scope="col">Finding</th></tr></thead><tbody>${
     rows.map((c) => `<tr><td><strong>${esc(c.id)}</strong><br>${esc(c.title)}</td><td>${esc(pillarName(c.pillar))}<br><span class="color-fg-muted text-small">${esc(c.area)}</span></td><td>${esc(c.source)}</td><td>${c.weight}</td><td>${pill(c.status)}</td>
-      <td>${findingText(c)}${c.notes ? `<div class="text-small color-fg-muted">Notes: ${esc(c.notes)}</div>` : ''}<details><summary>Recommendation</summary>${esc(c.remediation)}${rationale(c)}<div class="text-small">${refs(c.references)}</div></details>
+      <td>${findingText(c)}${evidenceCoverageText(c)}${c.notes ? `<div class="text-small color-fg-muted">Notes: ${esc(c.notes)}</div>` : ''}<details><summary>Recommendation</summary>${esc(c.remediation)}${rationale(c)}<div class="text-small">${refs(c.references)}</div></details>
         ${c.status === 'pass' || c.status === 'not_applicable' ? '' : `<div class="implementation-actions"><button class="btn btn-sm" type="button" data-task="${esc(c.id)}" aria-label="Download task for ${esc(c.id)}: ${esc(c.title)}">Download task</button>
         <span class="color-fg-muted text-small">Manual implementation or task export only</span>
         ${documentationLink(c.references)} ${implementationGuideLink()}</div>`}</td></tr>`).join('')

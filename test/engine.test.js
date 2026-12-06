@@ -144,6 +144,36 @@ test('sampled repository breakdown marks denied and unsampled checks as unassess
   assert.equal(result.details.breakdown.sampled, true);
 });
 
+test('entity evidence coverage distinguishes assessed controls from partial scope', () => {
+  const evidence = { orgs: {
+    enabled: { settings: { ok: true, data: { default_repository_permission: 'read' } } },
+    unavailable: { settings: { ok: false, error: 'Access denied' } },
+  } };
+  const assessment = assess({ rubric, evidence });
+  const control = byId(assessment, 'GOV-05');
+  assert.equal(control.status, 'pass');
+  assert.deepEqual(control.evidenceCoverage, {
+    kind: 'organization', assessed: 1, knownTotal: 2, percentage: 50,
+    sampled: false, truncated: false, unavailable: [],
+  });
+  assert.match(renderMarkdown(assessment), /Evidence: 1\/2 known applicable organizations assessed/);
+  assert.equal(byId(assessment, 'GOV-11').evidenceCoverage, null);
+});
+
+test('entity evidence coverage flags unknown repository inventory and sampling', () => {
+  const evidence = { orgs: {
+    acme: { repos: { ok: true, data: { truncated: true, items: [{ name: 'one' }, { name: 'two' }] } }, repoSample: { ok: true, data: [{ name: 'one', codeowners: { ok: true, data: true } }] } },
+    denied: { repos: { ok: false, error: 'Access denied' } },
+  } };
+  const c = byId(assess({ rubric, evidence }), 'COL-01').evidenceCoverage;
+  assert.equal(c.assessed, 1);
+  assert.equal(c.knownTotal, 2);
+  assert.equal(c.percentage, 50);
+  assert.equal(c.sampled, true);
+  assert.equal(c.truncated, true);
+  assert.deepEqual(c.unavailable, ['denied']);
+});
+
 test('ARC-01 is not applicable without self-hosted runners', () => {
   const r = checks['ARC-01']({ orgs: { a: { selfHostedRunners: { ok: true, data: 0 } } } });
   assert.equal(r.status, 'not_applicable');
