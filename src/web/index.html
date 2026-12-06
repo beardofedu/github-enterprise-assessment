@@ -340,25 +340,37 @@ let priorityStorageError = '';
 function priorityStorageKey() {
   return `assessment-priority:${JSON.stringify([data.meta.apiUrl, data.meta.enterprise, [...data.meta.organizations].sort()])}`;
 }
+function priorityFieldStorageKey(id, field) {
+  return `${priorityStorageKey()}:${JSON.stringify([id, field])}`;
+}
 function loadPriorityInputs() {
   try {
     const saved = localStorage.getItem(priorityStorageKey());
-    if (!saved) return;
-    const parsed = JSON.parse(saved);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Invalid saved priorities');
-    for (const [id, value] of Object.entries(parsed)) {
-      if (!value || typeof value !== 'object') continue;
-      const impact = ['1', '2', '3'].includes(value.impact) ? value.impact : '';
-      const effort = ['1', '2', '3'].includes(value.effort) ? value.effort : '';
-      priorityInputs[id] = { impact, effort };
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Invalid saved priorities');
+      for (const [id, value] of Object.entries(parsed)) {
+        if (!value || typeof value !== 'object') continue;
+        const impact = ['1', '2', '3'].includes(value.impact) ? value.impact : '';
+        const effort = ['1', '2', '3'].includes(value.effort) ? value.effort : '';
+        priorityInputs[id] = { impact, effort };
+      }
+    }
+    for (const control of data.controls) {
+      for (const field of ['impact', 'effort']) {
+        const value = localStorage.getItem(priorityFieldStorageKey(control.id, field));
+        if (value !== null) {
+          priorityInputs[control.id] = { ...priorityInputs[control.id], [field]: ['1', '2', '3'].includes(value) ? value : '' };
+        }
+      }
     }
   } catch {
     priorityStorageError = 'Priority inputs could not be loaded from browser storage.';
   }
 }
-function savePriorityInputs() {
+function savePriorityInput(id, field, value) {
   try {
-    localStorage.setItem(priorityStorageKey(), JSON.stringify(priorityInputs));
+    localStorage.setItem(priorityFieldStorageKey(id, field), value);
     priorityStorageError = '';
   } catch {
     priorityStorageError = 'Priority inputs could not be saved in this browser; changes last only until the page closes.';
@@ -413,7 +425,7 @@ function renderImprovements() {
     const id = select.dataset.priorityId;
     const field = select.dataset.priorityField;
     priorityInputs[id] = { ...priorityInputs[id], [field]: select.value };
-    savePriorityInputs();
+    savePriorityInput(id, field, select.value);
     renderImprovements();
     [...el.querySelectorAll('[data-priority-id]')].find((item) => item.dataset.priorityId === id && item.dataset.priorityField === field)?.focus();
   }));

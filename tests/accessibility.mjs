@@ -370,6 +370,35 @@ try {
     await page.close();
   }
 
+  const priorityContext = await browser.newContext();
+  const firstTab = await priorityContext.newPage();
+  await firstTab.goto(url);
+  const priorityAssessment = await (await fetch(`${url}/api/assessment`)).json();
+  const [first, second] = priorityAssessment.improvements;
+  await firstTab.evaluate(({ firstId, secondId }) => {
+    localStorage.setItem(priorityStorageKey(), JSON.stringify({
+      [firstId]: { impact: "1", effort: "2" }, [secondId]: { effort: "3" },
+    }));
+  }, { firstId: first.id, secondId: second.id });
+  await firstTab.reload();
+  const secondTab = await priorityContext.newPage();
+  await secondTab.goto(url);
+  assert.equal(await secondTab.getByLabel(`Impact for ${first.id}`).inputValue(), "1");
+  await firstTab.getByLabel(`Impact for ${first.id}`).selectOption("3");
+  await secondTab.getByLabel(`Effort for ${first.id}`).selectOption("1");
+  await secondTab.getByLabel(`Impact for ${second.id}`).selectOption("2");
+  await firstTab.reload();
+  assert.equal(await firstTab.getByLabel(`Impact for ${first.id}`).inputValue(), "3");
+  assert.equal(await firstTab.getByLabel(`Effort for ${first.id}`).inputValue(), "1");
+  assert.equal(await firstTab.getByLabel(`Impact for ${second.id}`).inputValue(), "2");
+  assert.equal(await firstTab.getByLabel(`Effort for ${second.id}`).inputValue(), "3");
+  await firstTab.getByLabel(`Impact for ${first.id}`).selectOption("");
+  await secondTab.reload();
+  assert.equal(await secondTab.getByLabel(`Impact for ${first.id}`).inputValue(), "");
+  assert.equal(await secondTab.getByLabel(`Effort for ${first.id}`).inputValue(), "1");
+  assert.equal(await secondTab.getByLabel(`Impact for ${second.id}`).inputValue(), "2");
+  await priorityContext.close();
+
   const reportResponse = await fetch(`${url}/api/report.html`);
   if (!reportResponse.ok) throw new Error("HTML report could not be downloaded.");
   const reportPath = join(tempDir, "assessment.html");
