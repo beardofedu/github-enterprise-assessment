@@ -295,6 +295,23 @@ try {
     await axe(page, `Desktop ${colorScheme}`);
     if (colorScheme === "light") await assertThemeSelector(page, colorScheme, true);
     const assessment = await (await fetch(`${url}/api/assessment`)).json();
+    if (colorScheme === "light") {
+      const selected = assessment.improvements[1];
+      const lower = assessment.improvements[0];
+      await page.getByLabel(`Impact for ${lower.id}`).selectOption("1");
+      await page.getByLabel(`Effort for ${lower.id}`).selectOption("3");
+      await page.getByLabel(`Impact for ${selected.id}`).selectOption("3");
+      await page.getByLabel(`Effort for ${selected.id}`).selectOption("1");
+      await page.getByLabel("Order improvements").selectOption("quick-wins");
+      assert.equal(await page.locator("#tab-improvements tbody tr").first().locator("[data-priority-id]").first().getAttribute("data-priority-id"), selected.id);
+      assert.equal(await page.locator("#tab-improvements tbody tr").nth(1).locator("[data-priority-id]").first().getAttribute("data-priority-id"), lower.id);
+      assert.match(await page.locator("#tab-improvements tbody tr").first().textContent(), /Confidence|confidence/);
+      await page.reload();
+      await page.locator("#tab-controls tbody tr").first().waitFor({ state: "attached" });
+      assert.equal(await page.getByLabel(`Impact for ${selected.id}`).inputValue(), "3");
+      assert.equal(await page.getByLabel(`Effort for ${selected.id}`).inputValue(), "1");
+      assert.equal(await page.getByLabel("Order improvements").inputValue(), "default");
+    }
     await assertPillarNavigation(page, assessment);
     await assertFindingDetails(page, assessment, colorScheme === "light");
     if (colorScheme === "light") await assertRepositoryAdminGuidance(page, assessment);
