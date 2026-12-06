@@ -88,7 +88,7 @@ Select an automated finding to see its collected repository or organization resu
 
 To customize controls or scoring, copy `rubric/well-architected.json` and pass `--rubric path/to/rubric.json`. New automated controls also require a matching check implementation in `src/checks.js`.
 
-Use **Download task** on a finding or coverage gap to export a Markdown implementation task with its recommendation, rationale and trade-offs, references, and a review checklist. The dashboard and collector are read-only and do not change GitHub settings; follow [`docs/implementation-guide.md`](docs/implementation-guide.md) and review the [daily official updates digest](docs/official-updates.md) before applying changes. A scheduled GitHub Actions workflow refreshes that digest from the GitHub Docs source repository, Changelog, and Blog each day.
+Use **Download task** on a finding or coverage gap to export a Markdown implementation task with known affected scope, evidence limitations, recommendation, rationale, references, and editable planning fields for owner, priority, effort, dependencies, and success criteria. Scope and roles must be confirmed by an assessor; the export may contain organization or repository names. The dashboard and collector are read-only and do not change GitHub settings; follow [`docs/implementation-guide.md`](docs/implementation-guide.md) and review the [daily official updates digest](docs/official-updates.md) before applying changes. A scheduled GitHub Actions workflow refreshes that digest from the GitHub Docs source repository, Changelog, and Blog each day.
 
 ## Privacy
 

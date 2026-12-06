@@ -170,6 +170,10 @@ function setupTheme() {
 
 function downloadTask(control) {
     const access = data.coverageGaps.find((g) => g.id === control.id)?.access;
+    const breakdown = control.details?.breakdown;
+    const line = (value) => String(value ?? '').replace(/[\r\n]+/g, ' ');
+    const affected = breakdown?.items?.filter((item) => item.status === 'fail' || item.status === 'partial') || [];
+    const unassessed = breakdown?.items?.filter((item) => item.status === 'unknown') || [];
     const links = (control.references || []).filter((url) => {
       try { return new URL(url).protocol === 'https:'; } catch { return false; }
     });
@@ -178,6 +182,26 @@ function downloadTask(control) {
       '',
       `- **Status:** ${control.status}`,
       `- **Finding:** ${control.finding}`,
+      '',
+      '## Scope and evidence',
+      '',
+      ...(breakdown ? [
+        `- **Known affected ${breakdown.kind === 'repository' ? 'repositories' : 'organizations'}:** ${affected.length}`,
+        ...(affected.length ? affected.map((item) => `  - ${line(item.name)} (${item.status})${item.note ? `: ${line(item.note)}` : ''}`) : ['  - None identified in the available breakdown; verify applicability.']),
+        `- **Known unassessed entities:** ${unassessed.length}`,
+        ...(breakdown.sampled ? ['- Repository results are sampled and may not represent the full enterprise.'] : []),
+        ...(breakdown.truncated ? ['- Repository inventory was truncated; affected scope may be larger.'] : []),
+        ...(breakdown.unavailable?.length ? [`- Repository inventory unavailable for: ${breakdown.unavailable.map(line).join(', ')}.`] : []),
+      ] : ['- Entity-level scope was not collected. Confirm the affected scope before implementation.']),
+      '',
+      '## Delivery planning (complete during review)',
+      '',
+      '- **Suggested owner:** Confirm the appropriate enterprise, organization, security, or repository owner.',
+      '- **Assigned owner:** TBD',
+      '- **Priority:** TBD',
+      '- **Estimated effort:** TBD',
+      '- **Dependencies and approvals:** TBD',
+      '- **Success criteria:** Define the desired policy and affected scope.',
       '',
       ...(access ? [
         '## Grant token access',
@@ -207,7 +231,8 @@ function downloadTask(control) {
       '',
       '- [ ] Review the recommendation and confirm it fits the enterprise environment.',
       '- [ ] Apply the approved configuration or process change.',
-      '- [ ] Re-run the assessment and verify the result.',
+      '- [ ] Verify the approved success criteria in GitHub or the documented process.',
+      '- [ ] Re-run collection and the assessment; review remaining gaps and exceptions.',
       '',
       'This is a manual task export; downloading it does not change GitHub settings.',
       '',

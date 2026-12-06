@@ -317,6 +317,21 @@ try {
     for await (const chunk of stream) task += chunk.toString();
     assert.match(task, /^# Implement /);
     assert.match(task, /This is a manual task export; downloading it does not change GitHub settings\./);
+    assert.match(task, /## Scope and evidence/);
+    assert.match(task, /## Delivery planning \(complete during review\)/);
+    assert.match(task, /\*\*Assigned owner:\*\* TBD/);
+    assert.match(task, /\*\*Success criteria:\*\*/);
+    assert.match(task, /Re-run collection and the assessment/);
+    const scoped = assessment.controls.find((control) => control.details?.breakdown?.items?.some((item) => item.status === "fail" || item.status === "partial") && assessment.improvements.some((item) => item.id === control.id));
+    assert.ok(scoped, "demo should contain an improvement with affected entities");
+    const scopedDownloadPromise = page.waitForEvent("download");
+    await page.locator(`#tab-improvements [data-task="${scoped.id}"]`).click();
+    const scopedStream = await (await scopedDownloadPromise).createReadStream();
+    let scopedTask = "";
+    for await (const chunk of scopedStream) scopedTask += chunk.toString();
+    const affected = scoped.details.breakdown.items.filter((item) => item.status === "fail" || item.status === "partial");
+    assert.ok(scopedTask.includes(`**Known affected ${scoped.details.breakdown.kind === "repository" ? "repositories" : "organizations"}:** ${affected.length}`));
+    assert.ok(scopedTask.includes(affected[0].name));
     assert.ok(await page.locator("#tab-improvements a[href='/implementation-guide']").count());
 
     await page.getByRole("tab", { name: "Questionnaire" }).click();
