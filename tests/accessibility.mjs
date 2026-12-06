@@ -375,6 +375,24 @@ try {
   }
   console.log("Standalone HTML report: Primer styles applied offline in light and dark themes");
 
+  const fallbackEvidence = { meta: { enterprise: "example", orgDiscovery: { ok: false, source: "enterprise" } }, orgs: {
+    acme: {
+      settings: { ok: true, data: { default_repository_permission: "read" } },
+      repos: { ok: true, data: { truncated: false, items: [{ name: "one", security_and_analysis: { secret_scanning_push_protection: { status: "enabled" } } }] } },
+    },
+  } };
+  const fallbackReportPath = join(tempDir, "fallback.html");
+  writeFileSync(fallbackReportPath, renderHtml(assess({ rubric: loadRubric(), evidence: fallbackEvidence })));
+  const fallback = await browser.newPage();
+  await fallback.goto(pathToFileURL(fallbackReportPath).href);
+  assert.match(await fallback.locator("#summary").textContent(), /Organization inventory unavailable: Discovery failed/);
+  await fallback.getByRole("tab", { name: "All controls" }).click();
+  for (const id of ["GOV-05", "SEC-02"]) {
+    const row = fallback.locator("#tab-controls tbody tr").filter({ has: fallback.locator("strong", { hasText: id }) });
+    assert.match(await row.textContent(), /1\/1 known applicable .* assessed \(100%\); organization inventory unavailable/);
+  }
+  await fallback.close();
+
   const blockedStorage = await browser.newPage();
   await blockedStorage.addInitScript(() => {
     Object.defineProperty(window, "localStorage", {

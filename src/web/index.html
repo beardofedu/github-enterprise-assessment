@@ -222,9 +222,17 @@ function downloadTask(control) {
 
 function findingText(control) {
   const breakdown = control.details?.breakdown;
-  if (control.source !== 'automated' || !breakdown || (!breakdown.items?.length && !breakdown.unavailable?.length && !breakdown.truncated)) return esc(control.finding);
+  if (control.source !== 'automated' || !breakdown || (!breakdown.items?.length && !breakdown.unavailable?.length && !breakdown.truncated)) return esc(control.finding) + evidenceCoverageText(control);
   const entities = breakdown.kind === 'repository' ? 'repositories' : 'organizations';
-  return `<button class="btn-link finding-link" type="button" data-breakdown="${esc(control.id)}" aria-haspopup="dialog" aria-label="${esc(control.finding)} View ${entities}.">${esc(control.finding)}</button>`;
+  return `<button class="btn-link finding-link" type="button" data-breakdown="${esc(control.id)}" aria-haspopup="dialog" aria-label="${esc(control.finding)} View ${entities}.">${esc(control.finding)}</button>` + evidenceCoverageText(control);
+}
+
+function evidenceCoverageText(control) {
+  const c = control.evidenceCoverage;
+  if (!c) return '';
+  const name = c.kind === 'repository' ? 'repositories' : 'organizations';
+  const limitations = [c.sampled ? 'sampled' : '', c.truncated ? 'inventory truncated' : '', c.unavailable.length ? 'some inventories unavailable' : '', c.organizationInventoryUnavailable ? 'organization inventory unavailable' : ''].filter(Boolean);
+  return `<div class="color-fg-muted text-small">Evidence coverage: ${c.assessed}/${c.knownTotal} known applicable ${name} assessed${c.percentage == null ? '' : ` (${c.percentage}%)`}${limitations.length ? `; ${esc(limitations.join(', '))}` : ''}. Counts exclude unknown inventory.</div>`;
 }
 
 let detailsControl = null;
@@ -310,7 +318,8 @@ function renderSummary() {
   const cards = [`<article class="Box p-3"><h2 class="h5 mt-0">Overall score</h2><div class="score">${o.score ?? '—'}</div>
     ${scoreProgress('Overall', o.score)}
     <p class="mb-1">${o.maturity ? `Level ${o.maturity.level}: ${esc(o.maturity.name)}` : 'Not enough data'}</p>
-    <p class="color-fg-muted text-small mb-0">${o.assessedControls}/${o.applicableControls} controls assessed (${o.coverage}% coverage)</p></article>`];
+    <p class="color-fg-muted text-small mb-0">${o.assessedControls}/${o.applicableControls} controls assessed (${o.coverage}% control coverage). Entity-level evidence coverage appears on individual controls.</p>
+    ${m.organizationInventoryUnavailable ? '<p class="text-small mb-0"><strong>Organization inventory unavailable:</strong> Discovery failed, so the collected organizations and their repositories may not represent the full scope.</p>' : ''}</article>`];
   for (const p of data.pillars) {
     cards.push(`<article class="Box p-3 pillar-card"><div class="d-flex flex-justify-between flex-items-center"><h2 class="h5 m-0"><button class="btn-link pillar-card-action" type="button" data-pillar="${esc(p.id)}" aria-controls="tab-controls" aria-label="View ${esc(p.name)} controls">${esc(p.name)}</button></h2><span class="score">${p.score ?? '—'}</span></div>
       ${scoreProgress(p.name, p.score)}
