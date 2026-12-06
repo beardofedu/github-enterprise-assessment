@@ -62,6 +62,8 @@ node bin/gh-waf-assess.js assess --evidence evidence.json --answers answers.json
 
 Reports can also be downloaded from the dashboard. HTML reports include Primer CSS so they retain their styling when opened offline. Use `--format json` for machine-readable output, and `--fail-under N` to exit with code 2 when the overall score is below a threshold. See `node bin/gh-waf-assess.js --help` for all options.
 
+To compare two saved JSON assessment reports, run `node bin/gh-waf-assess.js compare --before old-assessment.json --after new-assessment.json --skip-update-check`. The comparison lists observed status transitions and warns when rubric, scope, sampling, or evidence availability changed, or when older reports lack comparison metadata. A transition is not proof of remediation: verify comparable access, scope, and evidence, particularly when warnings appear. Add `--format json` for machine-readable output. Keep both reports secure.
+
 ## Access and coverage
 
 Use an identity with access to the enterprise and its organizations. Enterprise-owner and organization-owner permissions may be needed for administrative settings; repository and security-alert visibility also depends on the identity's access. For a classic personal access token or `gh` OAuth token, scopes such as `read:enterprise`, `read:org`, `repo`, `security_events`, and `read:audit_log` may be needed depending on the checks and repositories. Enterprise audit-log streaming endpoints require a classic token with `read:audit_log`. Authorize the token for SAML SSO where required.

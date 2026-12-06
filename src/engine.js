@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { checks as builtInChecks } from './checks.js';
 import { accessRemediation, combinedAccessRemediation } from './permissions.js';
@@ -6,6 +7,33 @@ import { accessRemediation, combinedAccessRemediation } from './permissions.js';
 export const DEFAULT_RUBRIC_PATH = fileURLToPath(new URL('../rubric/well-architected.json', import.meta.url));
 const ANSWERS = new Set(['yes', 'partial', 'no', 'na']);
 const SEVERITY = { 3: 'High', 2: 'Medium', 1: 'Low' };
+const fingerprint = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+
+function comparisonContext(rubric, evidence) {
+  const orgs = Object.entries(evidence.orgs || {}).sort(([a], [b]) => a.localeCompare(b));
+  const scopes = orgs.map(([name, org]) => ({
+    name,
+    inventory: org.repos?.ok ? org.repos.data.items.map((repo) => repo.name).sort() : null,
+    truncated: org.repos?.ok ? Boolean(org.repos.data.truncated) : null,
+    sample: org.repoSample?.ok ? org.repoSample.data.map((repo) => repo.name).sort() : null,
+  }));
+  const failures = [];
+  function visit(value, path) {
+    if (!value || typeof value !== 'object') return;
+    if (value.ok === false) failures.push([path, value.status ?? null, value.error ?? null]);
+    if (Array.isArray(value)) value.forEach((item, index) => visit(item, `${path}/${item?.name ?? index}`));
+    else for (const key of Object.keys(value).sort()) visit(value[key], `${path}/${key}`);
+  }
+  visit(evidence.enterprise, 'enterprise');
+  visit(evidence.orgs, 'orgs');
+  failures.sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+  return {
+    rubric: fingerprint(rubric),
+    scope: fingerprint({ apiUrl: evidence.meta?.apiUrl ?? null, enterprise: evidence.meta?.enterprise ?? null, discovery: evidence.meta?.orgDiscovery ?? null, scopes }),
+    sampling: fingerprint({ sampleSize: evidence.meta?.sampleSize ?? null, maxRepos: evidence.meta?.maxRepos ?? null, sampleStrategy: evidence.meta?.sampleStrategy ?? null, sampleSeed: evidence.meta?.sampleSeed ?? null }),
+    availability: fingerprint(failures),
+  };
+}
 
 export function loadRubric(path = DEFAULT_RUBRIC_PATH, checks = builtInChecks) {
   const rubric = JSON.parse(readFileSync(path, 'utf8'));
@@ -118,6 +146,7 @@ export function assess({ rubric, evidence, answers = {}, checks = builtInChecks 
       enterprise: evidence.meta?.enterprise || null,
       organizations: evidence.meta?.organizations || Object.keys(evidence.orgs || {}),
       apiUrl: evidence.meta?.apiUrl || null,
+      comparisonContext: comparisonContext(rubric, evidence),
     },
     overall: {
       score: overallScore,
