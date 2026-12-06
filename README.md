@@ -86,7 +86,7 @@ Select a pillar summary card to open All controls filtered to that pillar. Any e
 
 Select an automated finding to see its collected repository or organization results. Unavailable settings and unsampled repositories are marked as not assessed; the list identifies truncated or unavailable inventories. Use **Export .md** in the results dialog to download the grouped list as a Markdown file named for the control.
 
-Control coverage does not measure how many organizations or repositories were assessed. For controls with entity-level results, the dashboard and reports separately show assessed versus known applicable entities. Truncated or unavailable inventories make the true total unknown; sampled controls are identified explicitly. Manual answers and controls without an entity breakdown do not have an entity coverage percentage.
+Control coverage does not measure how many organizations or repositories were assessed. For controls with entity-level results, the dashboard and reports separately show assessed versus known applicable entities. Truncated or unavailable inventories make the true total unknown; sampled controls are identified explicitly. Failed organization discovery is flagged because it also limits repository scope. Manual answers and controls without an entity breakdown do not have an entity coverage percentage.
 
 To customize controls or scoring, copy `rubric/well-architected.json` and pass `--rubric path/to/rubric.json`. New automated controls also require a matching check implementation in `src/checks.js`.
 

@@ -48,7 +48,7 @@ function weightedScore(controls) {
   return Math.round((scored.reduce((s, c) => s + c.score * c.weight, 0) / weight) * 1000) / 10;
 }
 
-function evidenceCoverage(evaluated) {
+function evidenceCoverage(evaluated, evidence) {
   const breakdown = evaluated.details?.breakdown;
   if (!breakdown || evaluated.source !== 'automated') return null;
   const applicable = breakdown.items.filter((item) => item.status !== 'not_applicable');
@@ -61,6 +61,7 @@ function evidenceCoverage(evaluated) {
     sampled: Boolean(breakdown.sampled),
     truncated: Boolean(breakdown.truncated),
     unavailable: breakdown.unavailable || [],
+    organizationInventoryUnavailable: evidence.meta?.orgDiscovery?.ok === false,
   };
 }
 
@@ -93,7 +94,7 @@ export function assess({ rubric, evidence, answers = {}, checks = builtInChecks 
   const controls = rubric.controls.map((control) => {
     const evaluated = evaluateControl(control, evidence, answers, rubric, checks);
     const notes = normalizeAnswer(answers[control.id])?.notes || '';
-    return { ...control, ...evaluated, evidenceCoverage: evidenceCoverage(evaluated), notes, severity: SEVERITY[control.weight] || 'Low' };
+    return { ...control, ...evaluated, evidenceCoverage: evidenceCoverage(evaluated, evidence), notes, severity: SEVERITY[control.weight] || 'Low' };
   });
 
   const pillars = rubric.pillars.map((p) => {
@@ -133,6 +134,7 @@ export function assess({ rubric, evidence, answers = {}, checks = builtInChecks 
       evidenceGeneratedAt: evidence.meta?.generatedAt || null,
       enterprise: evidence.meta?.enterprise || null,
       organizations: evidence.meta?.organizations || Object.keys(evidence.orgs || {}),
+      organizationInventoryUnavailable: evidence.meta?.orgDiscovery?.ok === false,
       apiUrl: evidence.meta?.apiUrl || null,
     },
     overall: {
