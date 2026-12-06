@@ -23,6 +23,13 @@ export function renderMarkdown(a) {
   lines.push('## Summary', '');
   const o = a.overall;
   lines.push(`**Overall score: ${o.score ?? 'n/a'} / 100** — ${o.maturity ? `Level ${o.maturity.level} (${o.maturity.name})` : 'insufficient data'}. ${o.assessedControls} of ${o.applicableControls} applicable controls assessed (${o.coverage}% coverage).`, '');
+  const sampledControls = a.controls.filter((c) => c.details?.breakdown?.sampled);
+  if (sampledControls.length) {
+    lines.push(`**Sampling limitation:** Controls ${sampledControls.map((c) => c.id).join(', ')} use sampled repositories when assessed automatically. The sample may not represent the entire enterprise.`, '');
+    if (sampledControls.some((c) => c.details.breakdown.truncated)) {
+      lines.push('**Inventory truncation:** Repository inventory was truncated by --max-repos. Selection is limited to the collected inventory and may be biased; increase the limit and recollect to include the rest.', '');
+    }
+  }
   lines.push('| Pillar | Score | Maturity | Pass | Partial | Fail | Not assessed |', '|---|---|---|---|---|---|---|');
   for (const p of a.pillars) {
     const c = p.counts;
