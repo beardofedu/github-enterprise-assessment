@@ -12,6 +12,7 @@ import { createServer, loadAnswers } from '../src/server.js';
 import { readPrimerCss } from '../src/web-assets.js';
 import { checkForUpdates } from '../src/updates.js';
 import { installLifecycle } from '../src/lifecycle.js';
+import { compareAssessments, renderComparisonMarkdown } from '../src/comparison.js';
 
 const DEMO_EVIDENCE = fileURLToPath(new URL('../examples/sample-evidence.json', import.meta.url));
 let dashboard;
@@ -28,6 +29,7 @@ Usage:
   gh-waf-assess run      --enterprise <slug> [collect options] [serve options]
   gh-waf-assess collect  --enterprise <slug> [--orgs a,b] [--use-token-orgs] [--api-url URL] [--sample 25] [--max-repos 1000] [--duration MINUTES] [--out evidence.json]
   gh-waf-assess assess   --evidence evidence.json [--answers answers.json] [--format md|json|html] [--out FILE] [--fail-under N]
+  gh-waf-assess compare  --before assessment-old.json --after assessment-new.json [--format md|json] [--out FILE]
   gh-waf-assess serve    --evidence evidence.json [--answers answers.json] [--port 4173]
   gh-waf-assess serve    --demo
   gh-waf-assess rubric   [--rubric FILE]
@@ -43,6 +45,8 @@ Options:
   --duration     Spread API requests across at least this many minutes
   --evidence     Evidence file produced by \`collect\`
   --answers      Questionnaire answers file (default answers.json)
+  --before       Earlier assessment JSON report for comparison
+  --after        Later assessment JSON report for comparison
   --rubric       Custom rubric JSON (default: built-in Well-Architected rubric)
   --format       Report format for \`assess\`: md, json, or html (default md)
   --out          Output file (default: evidence.json for collect, stdout for assess)
@@ -66,6 +70,8 @@ const options = {
   duration: { type: 'string' },
   evidence: { type: 'string' },
   answers: { type: 'string', default: 'answers.json' },
+  before: { type: 'string' },
+  after: { type: 'string' },
   rubric: { type: 'string', default: DEFAULT_RUBRIC_PATH },
   format: { type: 'string', default: 'md' },
   out: { type: 'string' },
@@ -184,7 +190,7 @@ async function main() {
     process.stdout.write(HELP);
     return;
   }
-  if (!['collect', 'assess', 'serve', 'run', 'rubric'].includes(command)) {
+  if (!['collect', 'assess', 'compare', 'serve', 'run', 'rubric'].includes(command)) {
     fail(`Unknown command '${command}'. Run with --help.`);
   }
   if (!values['skip-update-check'] && await checkForUpdates({
@@ -192,6 +198,15 @@ async function main() {
   })) return;
 
   switch (command) {
+    case 'compare': {
+      if (!values.before || !values.after) fail('--before and --after assessment JSON reports are required');
+      if (!['md', 'json'].includes(values.format)) fail('--format for compare must be md or json');
+      const comparison = compareAssessments(readJson(values.before), readJson(values.after));
+      const output = values.format === 'json' ? JSON.stringify(comparison, null, 2) : renderComparisonMarkdown(comparison);
+      if (values.out) writeOut(values.out, `${output}\n`);
+      else process.stdout.write(`${output}\n`);
+      break;
+    }
     case 'collect':
       await runCollect(values);
       break;
