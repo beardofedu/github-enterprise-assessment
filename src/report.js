@@ -17,6 +17,11 @@ export function renderMarkdown(a) {
   if (a.meta.enterprise) lines.push(`- **Enterprise:** ${a.meta.enterprise}`);
   lines.push(`- **Organizations:** ${a.meta.organizations.length ? a.meta.organizations.join(', ') : 'none'}`);
   if (a.meta.evidenceGeneratedAt) lines.push(`- **Evidence collected:** ${a.meta.evidenceGeneratedAt}`);
+  if (a.meta.sampleStrategy) lines.push(`- **Repository sample strategy:** ${a.meta.sampleStrategy}${a.meta.sampleSeed ? ` (seed: ${a.meta.sampleSeed})` : ''}`);
+  if (a.controls.some((c) => c.details?.breakdown?.sampled)) {
+    lines.push('- **Sampling limitations:** Deep inspection is limited to sampled active repositories from the collected inventory; the sample may not represent the entire enterprise.');
+    if (a.controls.some((c) => c.details?.breakdown?.sampled && c.details.breakdown.truncated)) lines.push('- **Repository inventory:** Truncated by --max-repos; selection was limited to the collected inventory.');
+  }
   lines.push(`- **Rubric:** [${a.meta.rubric.title} v${a.meta.rubric.version}](${a.meta.rubric.source})`, '');
 
   lines.push('## Summary', '');
@@ -24,6 +29,13 @@ export function renderMarkdown(a) {
   lines.push(`**Overall score: ${o.score ?? 'n/a'} / 100** — ${o.maturity ? `Level ${o.maturity.level} (${o.maturity.name})` : 'insufficient data'}. ${o.assessedControls} of ${o.applicableControls} applicable controls assessed (${o.coverage}% coverage).`, '');
   lines.push('Control coverage is not entity-level evidence coverage. Individual controls show known assessed organizations or repositories; unavailable or truncated inventories may make the true scope larger.', '');
   if (a.meta.organizationInventoryUnavailable) lines.push('**Organization inventory unavailable:** Discovery failed, so the collected organizations and their repositories may not represent the full scope.', '');
+  const sampledControls = a.controls.filter((c) => c.details?.breakdown?.sampled);
+  if (sampledControls.length) {
+    lines.push(`**Sampling limitation:** Controls ${sampledControls.map((c) => c.id).join(', ')} use sampled repositories when assessed automatically. The sample may not represent the entire enterprise.`, '');
+    if (sampledControls.some((c) => c.details.breakdown.truncated)) {
+      lines.push('**Inventory truncation:** Repository inventory was truncated by --max-repos. Selection is limited to the collected inventory and may be biased; increase the limit and recollect to include the rest.', '');
+    }
+  }
   lines.push('| Pillar | Score | Maturity | Pass | Partial | Fail | Not assessed |', '|---|---|---|---|---|---|---|');
   for (const p of a.pillars) {
     const c = p.counts;

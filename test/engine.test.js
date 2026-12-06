@@ -261,6 +261,27 @@ test('Markdown table cells escape backslashes before pipe delimiters', () => {
   assert.ok(md.includes(`| ${escapedCell} |`));
 });
 
+test('Markdown reports explain sampled control limitations and inventory truncation', () => {
+  const evidence = { meta: { sampleStrategy: 'stratified', sampleSeed: 'seed' }, orgs: { acme: {
+    repos: { ok: true, data: { truncated: false, items: [{ name: 'one' }, { name: 'two' }] } },
+    repoSample: { ok: true, data: [{ name: 'one', codeowners: { ok: true, data: true } }] },
+  } } };
+  const markdown = renderMarkdown(assess({ rubric, evidence }));
+  assert.match(markdown, /Repository sample strategy:\*\* stratified \(seed: seed\)/);
+  assert.match(markdown, /Sampling limitation:\*\* Controls .*COL-01.*use sampled repositories/);
+  assert.match(markdown, /sample may not represent the entire enterprise/);
+  assert.doesNotMatch(markdown, /\*\*Inventory truncation:\*\*/);
+
+  evidence.orgs.acme.repos.data.truncated = true;
+  const truncated = renderMarkdown(assess({ rubric, evidence }));
+  assert.match(truncated, /Inventory truncation:\*\* Repository inventory was truncated by --max-repos/);
+  assert.match(truncated, /collected inventory and may be biased/);
+
+  const noSampleControls = { ...rubric, controls: rubric.controls.filter((control) => control.type === 'manual') };
+  const noSample = renderMarkdown(assess({ rubric: noSampleControls, evidence }));
+  assert.doesNotMatch(noSample, /Sampling limitation:|Inventory truncation:/);
+});
+
 test('access-denied coverage gaps avoid double periods and include a gh auth refresh command', () => {
   const error = 'GET /orgs/acme/actions/runners?per_page=1 -> 403: You must be an org admin or have the runners and runner groups fine-grained permission.';
   const evidence = { meta: { apiUrl: 'https://api.acme.ghe.com' }, enterprise: null, orgs: { acme: { selfHostedRunners: { ok: false, error, status: 403 } } } };

@@ -1,4 +1,5 @@
 import { GitHubClient } from './github-client.js';
+import { createHash } from 'node:crypto';
 
 export const COLLECTOR_VERSION = 1;
 
@@ -77,6 +78,29 @@ function slimRepo(r) {
   };
 }
 
+export function selectRepositorySample(repos, { org, sampleSize, strategy = 'recent', seed = 'github-enterprise-assessment' }) {
+  const active = repos.filter((repo) => !repo.archived && !repo.fork);
+  if (strategy === 'recent') return active.slice(0, sampleSize);
+  if (strategy !== 'stratified') throw new Error(`Unknown sample strategy '${strategy}'`);
+  const groups = new Map();
+  for (const repo of active) {
+    const category = repo.visibility || 'unknown';
+    const group = groups.get(category) || [];
+    const rank = createHash('sha256').update(JSON.stringify([seed, org, repo.name])).digest('hex');
+    group.push({ repo, rank });
+    groups.set(category, group);
+  }
+  const ordered = [...groups.entries()].sort(([a], [b]) => a.localeCompare(b))
+    .map(([, group]) => group.sort((a, b) => a.rank.localeCompare(b.rank) || a.repo.name.localeCompare(b.repo.name)));
+  const selected = [];
+  for (let i = 0; selected.length < sampleSize && ordered.some((group) => i < group.length); i++) {
+    for (const group of ordered) {
+      if (group[i] && selected.length < sampleSize) selected.push(group[i].repo);
+    }
+  }
+  return selected;
+}
+
 function organizationSettings(s) {
   return {
     two_factor_requirement_enabled: s?.two_factor_requirement_enabled ?? null,
@@ -97,7 +121,7 @@ function estimateRequestCount(orgList, repositoryCounts, { enterprise, sampleSiz
   return Math.max(1, estimate);
 }
 
-export async function collectOrg(client, org, { sampleSize = 25, maxRepos = 1000, concurrency = 4, orgInfo } = {}) {
+export async function collectOrg(client, org, { sampleSize = 25, maxRepos = 1000, concurrency = 4, orgInfo, sampleStrategy = 'recent', sampleSeed = 'github-enterprise-assessment' } = {}) {
   const o = encodeURIComponent(org);
   const settings = orgInfo
     ? Promise.resolve(orgInfo.ok ? { ...orgInfo, data: organizationSettings(orgInfo.data) } : orgInfo)
@@ -182,7 +206,7 @@ export async function collectOrg(client, org, { sampleSize = 25, maxRepos = 1000
   };
 
   if (result.repos.ok) {
-    const active = result.repos.data.items.filter((r) => !r.archived && !r.fork).slice(0, sampleSize);
+    const active = selectRepositorySample(result.repos.data.items, { org, sampleSize, strategy: sampleStrategy, seed: sampleSeed });
     result.repoSample = await probe(async () =>
       mapLimit(active, concurrency, async (r) => {
         const rp = `/repos/${o}/${encodeURIComponent(r.name)}`;
@@ -213,7 +237,8 @@ export class EnterpriseUnavailableError extends Error {
   }
 }
 
-export async function collect({ token, apiUrl, enterprise, orgs, tokenOrgFallback = false, sampleSize = 25, maxRepos = 1000, durationMinutes = null, log = () => {}, fetchImpl } = {}) {
+export async function collect({ token, apiUrl, enterprise, orgs, tokenOrgFallback = false, sampleSize = 25, sampleStrategy = 'recent', sampleSeed = 'github-enterprise-assessment', maxRepos = 1000, durationMinutes = null, log = () => {}, fetchImpl } = {}) {
+  if (!['recent', 'stratified'].includes(sampleStrategy)) throw new Error(`Unknown sample strategy '${sampleStrategy}'`);
   const client = new GitHubClient({ token, apiUrl, fetchImpl });
   if (durationMinutes) client.setRequestIntervalMs(1000);
   let orgList = orgs?.length ? orgs : null;
@@ -270,7 +295,7 @@ export async function collect({ token, apiUrl, enterprise, orgs, tokenOrgFallbac
   const orgEvidence = {};
   for (const org of orgList) {
     log(`Collecting organization '${org}'...`);
-    orgEvidence[org] = await collectOrg(client, org, { sampleSize, maxRepos, orgInfo: orgInfo[org] });
+    orgEvidence[org] = await collectOrg(client, org, { sampleSize, sampleStrategy, sampleSeed, maxRepos, orgInfo: orgInfo[org] });
   }
 
   return {
@@ -290,6 +315,8 @@ export async function collect({ token, apiUrl, enterprise, orgs, tokenOrgFallbac
       estimatedRequestCount,
       requestIntervalMs,
       sampleSize,
+      sampleStrategy,
+      sampleSeed: sampleStrategy === 'stratified' ? sampleSeed : null,
       maxRepos,
       requestCount: client.requestCount,
     },
