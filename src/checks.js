@@ -84,17 +84,20 @@ export function coverage(ratio, { pass, partial }) {
 
 function repoCoverage(evidence, predicate, { label, pass = 0.9, partial = 0.5, requireSecurity = false, labels = {} }) {
   const { repos, unavailable, truncated } = activeRepos(evidence);
-  const scoped = requireSecurity ? repos.filter((r) => r.security_and_analysis) : repos;
   const items = repos.map((repo) => {
     const name = `${repo.org}/${repo.name}`;
     if (requireSecurity && !repo.security_and_analysis) return { name, status: 'unknown', note: 'Security settings were not returned; excluded from the score.' };
     const matches = predicate(repo);
-    if (matches == null) return { name, status: 'unknown', note: 'Feature status was not returned; counted as not enabled in the score.' };
+    if (matches == null) return { name, status: 'unknown', note: 'Feature status was not returned; excluded from the score.' };
     return { name, status: matches ? 'pass' : 'fail' };
   });
   const details = { unavailable, breakdown: { kind: 'repository', labels, items, unavailable, truncated } };
+  const scoped = items.filter((item) => item.status !== 'unknown');
   if (!scoped.length) {
-    const why = requireSecurity && repos.length ? 'repository security settings were not returned (the token needs admin access to repositories)' : 'no active repositories were collected';
+    const why = !repos.length ? 'no active repositories were collected'
+      : requireSecurity && repos.every((repo) => !repo.security_and_analysis)
+        ? 'repository security settings were not returned (the token needs admin access to repositories)'
+        : 'repository feature statuses were not returned';
     return result('unknown', `Could not evaluate ${label}: ${why}.`, details);
   }
   const matching = items.filter((item) => item.status === 'pass').length;
@@ -159,8 +162,8 @@ export const checks = {
     const { saml, oidc } = ev.enterprise;
     if (saml?.ok && saml.data) return result('pass', 'SAML single sign-on is configured for the enterprise.');
     if (oidc?.ok && oidc.data) return result('pass', 'OIDC (Enterprise Managed Users) identity provider is configured.');
-    if (saml?.ok) return result('fail', 'No enterprise SAML or OIDC identity provider is configured.');
-    return result('unknown', `Could not read identity provider configuration: ${saml?.error || oidc?.error}.`);
+    if (saml?.ok && oidc?.ok) return result('fail', 'No enterprise SAML or OIDC identity provider is configured.');
+    return result('unknown', `Could not read identity provider configuration: ${[!saml?.ok && (saml?.error || 'SAML not collected'), !oidc?.ok && (oidc?.error || 'OIDC not collected')].filter(Boolean).join('; ')}.`);
   },
   'GOV-02': (ev) => {
     const e = ev.enterprise;
@@ -202,7 +205,8 @@ export const checks = {
     perOrg(ev, 'securityConfigurations', (configs, _name, org) => {
       const withCodeScanning = configs.filter((c) => c.code_scanning_default_setup === 'enabled');
       if (!withCodeScanning.length) return { status: 'fail', note: 'no configuration enables code scanning' };
-      const defaults = org.securityConfigurationDefaults?.ok ? org.securityConfigurationDefaults.data : [];
+      if (!org.securityConfigurationDefaults?.ok) return { status: 'unknown', note: org.securityConfigurationDefaults?.error || 'security configuration defaults unavailable' };
+      const defaults = org.securityConfigurationDefaults.data;
       const isDefault = defaults.some((d) => d.default_for_new_repos !== 'none' && withCodeScanning.some((c) => c.id === d.configuration_id));
       return isDefault ? { status: 'pass' } : { status: 'partial', note: 'code scanning configuration is not a default' };
     }, 'code scanning in a code security configuration'),
