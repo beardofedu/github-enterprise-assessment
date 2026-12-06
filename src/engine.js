@@ -8,12 +8,17 @@ export const DEFAULT_RUBRIC_PATH = fileURLToPath(new URL('../rubric/well-archite
 const ANSWERS = new Set(['yes', 'partial', 'no', 'na']);
 const SEVERITY = { 3: 'High', 2: 'Medium', 1: 'Low' };
 const fingerprint = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const ENTERPRISE_PROBES = ['saml', 'oidc', 'twoFactor', 'ipAllowList', 'auditLogStreams'];
+const ORG_PROBES = ['settings', 'rulesets', 'customProperties', 'owners', 'actionsPermissions', 'workflowPermissions', 'runnerGroups', 'selfHostedRunners', 'securityConfigurations', 'securityConfigurationDefaults', 'dependabotCriticalHigh', 'secretScanningOpen', 'communityFiles', 'copilot', 'repos', 'repoSample'];
+const SAMPLE_PROBES = ['codeowners', 'workflows'];
 
-function comparisonContext(rubric, evidence) {
+function comparisonContext(rubric, evidence, controls) {
   const orgs = Object.entries(evidence.orgs || {}).sort(([a], [b]) => a.localeCompare(b));
   const scopes = orgs.map(([name, org]) => ({
     name,
-    inventory: org.repos?.ok ? org.repos.data.items.map((repo) => repo.name).sort() : null,
+    inventory: org.repos?.ok ? org.repos.data.items.map((repo) => ({
+      name: repo.name, archived: Boolean(repo.archived), fork: Boolean(repo.fork),
+    })).sort((a, b) => a.name.localeCompare(b.name)) : null,
     truncated: org.repos?.ok ? Boolean(org.repos.data.truncated) : null,
     sample: org.repoSample?.ok ? org.repoSample.data.map((repo) => repo.name).sort() : null,
   }));
@@ -26,6 +31,24 @@ function comparisonContext(rubric, evidence) {
   }
   visit(evidence.enterprise, 'enterprise');
   visit(evidence.orgs, 'orgs');
+  function missingProbes(value, keys, path) {
+    for (const key of keys) if (!value?.[key]) failures.push([`${path}/${key}`, 'not collected']);
+  }
+  if (evidence.enterprise) missingProbes(evidence.enterprise, ENTERPRISE_PROBES, 'enterprise');
+  for (const [name, org] of orgs) {
+    missingProbes(org, ORG_PROBES, `orgs/${name}`);
+    if (org.repoSample?.ok) {
+      for (const repo of org.repoSample.data) missingProbes(repo, SAMPLE_PROBES, `orgs/${name}/repoSample/data/${repo.name}`);
+    }
+  }
+  for (const control of controls) {
+    if ((control.source === 'automated' && control.status === 'unknown') || control.source === 'manual-override') {
+      failures.push([`controls/${control.id}`, 'unknown']);
+    }
+    for (const item of control.details?.breakdown?.items || []) {
+      if (item.status === 'unknown') failures.push([`controls/${control.id}/${item.name}`, 'unknown', item.note ?? null]);
+    }
+  }
   failures.sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
   return {
     rubric: fingerprint(rubric),
@@ -146,7 +169,7 @@ export function assess({ rubric, evidence, answers = {}, checks = builtInChecks 
       enterprise: evidence.meta?.enterprise || null,
       organizations: evidence.meta?.organizations || Object.keys(evidence.orgs || {}),
       apiUrl: evidence.meta?.apiUrl || null,
-      comparisonContext: comparisonContext(rubric, evidence),
+      comparisonContext: comparisonContext(rubric, evidence, controls),
     },
     overall: {
       score: overallScore,

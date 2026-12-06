@@ -41,3 +41,68 @@ test('assessment comparison context reflects sampling, scope, rubric, and availa
   const after = assess({ rubric: { ...rubric, version: 'different' }, evidence: changed });
   assert.equal(compareAssessments(before, after).warnings.length, 4);
 });
+
+test('comparison warns when an unsampled repository enters or leaves the active scope', () => {
+  const evidence = { orgs: { acme: {
+    repos: { ok: true, data: { truncated: false, items: [
+      { name: 'enabled', security_and_analysis: { secret_scanning_push_protection: { status: 'enabled' } } },
+      { name: 'disabled', security_and_analysis: { secret_scanning_push_protection: { status: 'disabled' } } },
+    ] } },
+    repoSample: { ok: true, data: [{ name: 'enabled' }] },
+  } } };
+  const before = assess({ rubric, evidence });
+  assert.equal(before.controls.find((control) => control.id === 'SEC-02').status, 'partial');
+  for (const flag of ['archived', 'fork']) {
+    const changed = structuredClone(evidence);
+    changed.orgs.acme.repos.data.items[1][flag] = true;
+    const after = assess({ rubric, evidence: changed });
+    assert.equal(after.controls.find((control) => control.id === 'SEC-02').status, 'pass');
+    assert.ok(compareAssessments(before, after).warnings.includes('Enterprise, discovery, inventory, or sampled repositories changed.'));
+  }
+  const reordered = structuredClone(evidence);
+  reordered.orgs.acme.repos.data.items.reverse();
+  assert.equal(before.meta.comparisonContext.scope, assess({ rubric, evidence: reordered }).meta.comparisonContext.scope);
+});
+
+test('comparison warns when successful evidence loses evaluated repository coverage', () => {
+  const evidence = { orgs: { acme: {
+    repos: { ok: true, data: { truncated: false, items: [
+      { name: 'enabled', security_and_analysis: { secret_scanning_push_protection: { status: 'enabled' } } },
+      { name: 'disabled', security_and_analysis: { secret_scanning_push_protection: { status: 'disabled' } } },
+    ] } },
+    repoSample: { ok: true, data: [] },
+  } } };
+  const before = assess({ rubric, evidence });
+  const changed = structuredClone(evidence);
+  changed.orgs.acme.repos.data.items[1].security_and_analysis = null;
+  const after = assess({ rubric, evidence: changed });
+  assert.equal(before.controls.find((control) => control.id === 'SEC-02').status, 'partial');
+  assert.equal(after.controls.find((control) => control.id === 'SEC-02').status, 'pass');
+  assert.ok(compareAssessments(before, after).warnings.includes('Unavailable evidence or access failures changed.'));
+
+  const missingFeature = structuredClone(evidence);
+  missingFeature.orgs.acme.repos.data.items[1].security_and_analysis = {};
+  const featureReport = assess({ rubric, evidence: missingFeature });
+  assert.ok(compareAssessments(before, featureReport).warnings.includes('Unavailable evidence or access failures changed.'));
+  assert.ok(compareAssessments(featureReport, after).warnings.includes('Unavailable evidence or access failures changed.'));
+
+  const remediated = structuredClone(evidence);
+  remediated.orgs.acme.repos.data.items[1].security_and_analysis.secret_scanning_push_protection.status = 'enabled';
+  assert.equal(before.meta.comparisonContext.availability, assess({ rubric, evidence: remediated }).meta.comparisonContext.availability);
+});
+
+test('comparison detects missing organization and sampled repository probes', () => {
+  const evidence = { orgs: { acme: {
+    copilot: { ok: true, data: { total: 1, active: 1 } },
+    repoSample: { ok: true, data: [{ name: 'one', codeowners: { ok: true, data: true }, workflows: { ok: true, data: 1 } }] },
+  } } };
+  const before = assess({ rubric, evidence });
+  for (const remove of [
+    (org) => { delete org.copilot; },
+    (org) => { delete org.repoSample.data[0].workflows; },
+  ]) {
+    const changed = structuredClone(evidence);
+    remove(changed.orgs.acme);
+    assert.ok(compareAssessments(before, assess({ rubric, evidence: changed })).warnings.includes('Unavailable evidence or access failures changed.'));
+  }
+});
