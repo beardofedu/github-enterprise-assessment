@@ -419,6 +419,22 @@ try {
   assert.deepEqual(await unknownHeading.locator("..").locator("li").allTextContents(), [
     "octo-platform — Access denied", "octo-retail — Access denied",
   ]);
+  await gapDialog.getByRole("button", { name: "Close", exact: true }).click();
+  const overridden = assess({ rubric: loadRubric(), evidence, answers: { "GOV-02": "no", "GOV-11": "no" } });
+  const overrideControl = overridden.controls.find((control) => control.id === "GOV-02");
+  assert.equal(overrideControl.source, "manual-override");
+  assert.ok(overrideControl.details.breakdown);
+  await gaps.evaluate((nextData) => { data = nextData; renderImprovements(); }, overridden);
+  await gaps.getByRole("tab", { name: "Improvement areas" }).click();
+  for (const id of ["GOV-02", "GOV-11"]) {
+    const row = gaps.locator("#tab-improvements tbody tr").filter({ has: gaps.locator("strong", { hasText: id }) });
+    assert.match(await row.textContent(), /Confidence: assessor-provided; entity scope not measured\./);
+    assert.doesNotMatch(await row.textContent(), /Known affected (organizations|repositories):/);
+  }
+  const automated = overridden.controls.find((control) => control.id === "SEC-02");
+  const affected = automated.details.breakdown.items.filter((item) => item.status === "fail" || item.status === "partial").length;
+  const automatedRow = gaps.locator("#tab-improvements tbody tr").filter({ has: gaps.locator("strong", { hasText: "SEC-02" }) });
+  assert.match(await automatedRow.textContent(), new RegExp(`Known affected repositories: ${affected}\\.`));
   await gaps.close();
 
   const narrow = await browser.newPage({ viewport: { width: 390, height: 844 }, colorScheme: "light" });

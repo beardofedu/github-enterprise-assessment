@@ -365,10 +365,11 @@ function savePriorityInputs() {
   }
 }
 function priorityEvidence(control) {
+  if (control?.source === 'manual' || control?.source === 'manual-override') {
+    return 'Confidence: assessor-provided; entity scope not measured.';
+  }
   const b = control?.details?.breakdown;
-  if (!b) return control?.source === 'manual' || control?.source === 'manual-override'
-    ? 'Confidence: assessor-provided; entity scope not measured.'
-    : 'Confidence and affected entity scope are not measured.';
+  if (!b) return 'Confidence and affected entity scope are not measured.';
   const affected = b.items.filter((item) => item.status === 'fail' || item.status === 'partial').length;
   const limited = b.sampled || b.truncated || b.unavailable?.length || b.items.some((item) => item.status === 'unknown');
   return `Known affected ${b.kind === 'repository' ? 'repositories' : 'organizations'}: ${affected}. Evidence confidence: ${limited ? 'limited by sampling or unavailable evidence' : 'available for collected entities only'}; enterprise scope may differ.`;
