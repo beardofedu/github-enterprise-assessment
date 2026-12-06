@@ -114,12 +114,12 @@ export function assess({ rubric, evidence, answers = {}, checks = builtInChecks 
     meta: {
       rubric: { id: rubric.id, version: rubric.version, title: rubric.title, source: rubric.source },
       assessedAt: new Date().toISOString(),
+      sampleStrategy: evidence.meta?.sampleStrategy || null,
+      sampleSeed: evidence.meta?.sampleSeed || null,
       evidenceGeneratedAt: evidence.meta?.generatedAt || null,
       enterprise: evidence.meta?.enterprise || null,
       organizations: evidence.meta?.organizations || Object.keys(evidence.orgs || {}),
       apiUrl: evidence.meta?.apiUrl || null,
-      sampleStrategy: evidence.meta?.sampleStrategy || null,
-      sampleSeed: evidence.meta?.sampleSeed || null,
     },
     overall: {
       score: overallScore,
