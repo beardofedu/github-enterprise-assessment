@@ -171,7 +171,7 @@ function setupTheme() {
 function downloadTask(control) {
     const access = data.coverageGaps.find((g) => g.id === control.id)?.access;
     const breakdown = control.details?.breakdown;
-    const line = (value) => String(value ?? '').replace(/[\r\n]+/g, ' ');
+    const line = (value) => String(value ?? '').replace(/[\r\n]+/g, ' ').replace(/([\\`*_[\]<>|#])/g, '\\$1');
     const affected = breakdown?.items?.filter((item) => item.status === 'fail' || item.status === 'partial') || [];
     const unassessed = breakdown?.items?.filter((item) => item.status === 'unknown') || [];
     const links = (control.references || []).filter((url) => {
