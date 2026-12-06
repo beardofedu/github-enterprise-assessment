@@ -18,6 +18,10 @@ export function renderMarkdown(a) {
   lines.push(`- **Organizations:** ${a.meta.organizations.length ? a.meta.organizations.join(', ') : 'none'}`);
   if (a.meta.evidenceGeneratedAt) lines.push(`- **Evidence collected:** ${a.meta.evidenceGeneratedAt}`);
   if (a.meta.sampleStrategy) lines.push(`- **Repository sample strategy:** ${a.meta.sampleStrategy}${a.meta.sampleSeed ? ` (seed: ${a.meta.sampleSeed})` : ''}`);
+  if (a.controls.some((c) => c.details?.breakdown?.sampled)) {
+    lines.push('- **Sampling limitations:** Deep inspection is limited to sampled active repositories from the collected inventory; the sample may not represent the entire enterprise.');
+    if (a.controls.some((c) => c.details?.breakdown?.sampled && c.details.breakdown.truncated)) lines.push('- **Repository inventory:** Truncated by --max-repos; selection was limited to the collected inventory.');
+  }
   lines.push(`- **Rubric:** [${a.meta.rubric.title} v${a.meta.rubric.version}](${a.meta.rubric.source})`, '');
 
   lines.push('## Summary', '');
