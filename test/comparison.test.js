@@ -106,3 +106,23 @@ test('comparison detects missing organization and sampled repository probes', ()
     assert.ok(compareAssessments(before, assess({ rubric, evidence: changed })).warnings.includes('Unavailable evidence or access failures changed.'));
   }
 });
+
+test('comparison warns when successful alert results become truncated', () => {
+  for (const [probe, id] of [['dependabotCriticalHigh', 'SEC-06'], ['secretScanningOpen', 'SEC-07']]) {
+    const evidence = { orgs: { acme: { [probe]: { ok: true, data: { count: 1000, truncated: false } } } } };
+    const before = assess({ rubric, evidence });
+    const changed = structuredClone(evidence);
+    changed.orgs.acme[probe].data.truncated = true;
+    const after = assess({ rubric, evidence: changed });
+    assert.match(before.controls.find((control) => control.id === id).finding, /1000 open/);
+    assert.match(after.controls.find((control) => control.id === id).finding, /1000\+ open/);
+    assert.ok(compareAssessments(before, after).warnings.includes('Unavailable evidence or access failures changed.'));
+    assert.ok(compareAssessments(after, before).warnings.includes('Unavailable evidence or access failures changed.'));
+    for (const key of ['rubric', 'scope', 'sampling']) {
+      assert.equal(before.meta.comparisonContext[key], after.meta.comparisonContext[key]);
+    }
+    const countChanged = structuredClone(evidence);
+    countChanged.orgs.acme[probe].data.count = 999;
+    assert.equal(before.meta.comparisonContext.availability, assess({ rubric, evidence: countChanged }).meta.comparisonContext.availability);
+  }
+});

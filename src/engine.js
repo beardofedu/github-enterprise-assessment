@@ -26,6 +26,7 @@ function comparisonContext(rubric, evidence, controls) {
   function visit(value, path) {
     if (!value || typeof value !== 'object') return;
     if (value.ok === false) failures.push([path, value.status ?? null, value.error ?? null]);
+    if (value.ok === true && value.data?.truncated) failures.push([path, 'truncated']);
     if (Array.isArray(value)) value.forEach((item, index) => visit(item, `${path}/${item?.name ?? index}`));
     else for (const key of Object.keys(value).sort()) visit(value[key], `${path}/${key}`);
   }
