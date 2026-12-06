@@ -17,6 +17,7 @@ export function renderMarkdown(a) {
   if (a.meta.enterprise) lines.push(`- **Enterprise:** ${a.meta.enterprise}`);
   lines.push(`- **Organizations:** ${a.meta.organizations.length ? a.meta.organizations.join(', ') : 'none'}`);
   if (a.meta.evidenceGeneratedAt) lines.push(`- **Evidence collected:** ${a.meta.evidenceGeneratedAt}`);
+  if (a.meta.sampleStrategy) lines.push(`- **Repository sample strategy:** ${a.meta.sampleStrategy}${a.meta.sampleSeed ? ` (seed: ${a.meta.sampleSeed})` : ''}`);
   lines.push(`- **Rubric:** [${a.meta.rubric.title} v${a.meta.rubric.version}](${a.meta.rubric.source})`, '');
 
   lines.push('## Summary', '');

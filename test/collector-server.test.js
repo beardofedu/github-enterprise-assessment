@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import http from 'node:http';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { collect, EnterpriseUnavailableError } from '../src/collector.js';
+import { collect, EnterpriseUnavailableError, selectRepositorySample } from '../src/collector.js';
 import { GitHubClient, graphqlUrlFor } from '../src/github-client.js';
 import { createServer } from '../src/server.js';
 import { loadRubric } from '../src/engine.js';
@@ -29,6 +29,33 @@ function mockFetch(routes, calls = []) {
     };
   };
 }
+
+test('stratified repository sampling is reproducible and includes visibility categories', () => {
+  const repos = [
+    ...Array.from({ length: 10 }, (_, i) => ({ name: `private-${i}`, visibility: 'private' })),
+    ...Array.from({ length: 4 }, (_, i) => ({ name: `public-${i}`, visibility: 'public' })),
+    { name: 'archived', visibility: 'public', archived: true },
+    { name: 'fork', visibility: 'private', fork: true },
+  ];
+  const options = { org: 'acme', sampleSize: 4, strategy: 'stratified', seed: 'one' };
+  const sample = selectRepositorySample(repos, options);
+  assert.deepEqual(selectRepositorySample([...repos].reverse(), options), sample);
+  assert.deepEqual(sample.map((repo) => repo.visibility), ['private', 'public', 'private', 'public']);
+  assert.notDeepEqual(selectRepositorySample(repos, { ...options, seed: 'two' }), sample);
+  assert.deepEqual(selectRepositorySample(repos, { ...options, strategy: 'recent' }), repos.slice(0, 4));
+  assert.deepEqual(selectRepositorySample(repos, { ...options, sampleSize: 0 }), []);
+});
+
+test('collection records the sample strategy and seed', async () => {
+  const evidence = await collect({
+    token: 't', apiUrl: 'https://api.test', orgs: ['acme'],
+    sampleSize: 0, sampleStrategy: 'stratified', sampleSeed: 'seed',
+    fetchImpl: mockFetch({ '/orgs/acme': { body: { public_repos: 0, total_private_repos: 0 } }, '/orgs/acme/repos': { body: [] } }),
+  });
+  assert.equal(evidence.meta.sampleStrategy, 'stratified');
+  assert.equal(evidence.meta.sampleSeed, 'seed');
+  await assert.rejects(collect({ sampleStrategy: 'invalid' }), /Unknown sample strategy/);
+});
 
 test('collector discovers orgs, paginates, and isolates denied endpoints', async () => {
   const calls = [];

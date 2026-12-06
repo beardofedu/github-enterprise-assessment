@@ -39,6 +39,8 @@ Options:
                  token instead of stopping (interactive sessions are prompted)
   --api-url      REST API base URL (default https://api.github.com; GHES: https://HOST/api/v3)
   --sample       Active repositories per org to deep-inspect for CODEOWNERS/workflows (default 25)
+  --sample-strategy  recent (default) or stratified by visibility with stable seeded selection
+  --sample-seed  Seed for stratified selection (default github-enterprise-assessment)
   --max-repos    Maximum repositories inventoried per org (default 1000)
   --duration     Spread API requests across at least this many minutes
   --evidence     Evidence file produced by \`collect\`
@@ -62,6 +64,8 @@ const options = {
   'use-token-orgs': { type: 'boolean', default: false },
   'api-url': { type: 'string', default: process.env.GITHUB_API_URL || 'https://api.github.com' },
   sample: { type: 'string', default: '25' },
+  'sample-strategy': { type: 'string', default: 'recent' },
+  'sample-seed': { type: 'string', default: 'github-enterprise-assessment' },
   'max-repos': { type: 'string', default: '1000' },
   duration: { type: 'string' },
   evidence: { type: 'string' },
@@ -134,10 +138,14 @@ async function runCollect(values) {
     orgs,
     tokenOrgFallback: values['use-token-orgs'],
     sampleSize: positiveInt(values.sample, 'sample'),
+    sampleStrategy: values['sample-strategy'],
+    sampleSeed: values['sample-seed'],
     maxRepos: positiveInt(values['max-repos'], 'max-repos'),
     durationMinutes: values.duration == null ? null : positiveInt(values.duration, 'duration'),
     log,
   };
+  if (!['recent', 'stratified'].includes(opts.sampleStrategy)) fail('--sample-strategy must be recent or stratified');
+  if (!opts.sampleSeed) fail('--sample-seed must not be empty');
   if (opts.durationMinutes === 0) fail('--duration must be at least 1 minute');
   let evidence;
   try {

@@ -118,6 +118,8 @@ export function assess({ rubric, evidence, answers = {}, checks = builtInChecks 
       enterprise: evidence.meta?.enterprise || null,
       organizations: evidence.meta?.organizations || Object.keys(evidence.orgs || {}),
       apiUrl: evidence.meta?.apiUrl || null,
+      sampleStrategy: evidence.meta?.sampleStrategy || null,
+      sampleSeed: evidence.meta?.sampleSeed || null,
     },
     overall: {
       score: overallScore,
