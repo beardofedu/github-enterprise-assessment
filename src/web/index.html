@@ -222,9 +222,9 @@ function downloadTask(control) {
 
 function findingText(control) {
   const breakdown = control.details?.breakdown;
-  if (control.source !== 'automated' || !breakdown || (!breakdown.items?.length && !breakdown.unavailable?.length && !breakdown.truncated)) return esc(control.finding);
+  if (control.source !== 'automated' || !breakdown || (!breakdown.items?.length && !breakdown.unavailable?.length && !breakdown.truncated)) return esc(control.finding) + evidenceCoverageText(control);
   const entities = breakdown.kind === 'repository' ? 'repositories' : 'organizations';
-  return `<button class="btn-link finding-link" type="button" data-breakdown="${esc(control.id)}" aria-haspopup="dialog" aria-label="${esc(control.finding)} View ${entities}.">${esc(control.finding)}</button>`;
+  return `<button class="btn-link finding-link" type="button" data-breakdown="${esc(control.id)}" aria-haspopup="dialog" aria-label="${esc(control.finding)} View ${entities}.">${esc(control.finding)}</button>` + evidenceCoverageText(control);
 }
 
 function evidenceCoverageText(control) {
@@ -348,7 +348,7 @@ function renderImprovements() {
   const rows = data.improvements.map((c, i) => {
     const control = data.controls.find((item) => item.id === c.id);
     return `<tr><td>${i + 1}</td><td><strong>${esc(c.id)}</strong><br>${esc(c.title)}</td><td>${esc(pillarName(c.pillar))}<br><span class="color-fg-muted text-small">${esc(c.area)}</span></td><td>${pill(c.status)}</td><td><span class="Label ${c.severity === 'High' ? 'Label--danger' : c.severity === 'Medium' ? 'Label--attention' : 'Label--secondary'}">${esc(c.severity)}</span></td>
-      <td>${findingText(control || c)}${evidenceCoverageText(control || c)}<div class="remediation"><strong>Recommendation:</strong> ${esc(c.remediation)}</div>${rationale(c)}<div class="implementation-actions">
+      <td>${findingText(control || c)}<div class="remediation"><strong>Recommendation:</strong> ${esc(c.remediation)}</div>${rationale(c)}<div class="implementation-actions">
         <button class="btn btn-sm" type="button" data-task="${esc(c.id)}" aria-label="Download task for ${esc(c.id)}: ${esc(c.title)}">Download task</button>
         <span class="color-fg-muted text-small">Manual implementation or task export only</span>
         ${documentationLink(c.references)} ${implementationGuideLink()}</div></td></tr>`;
@@ -368,7 +368,7 @@ function renderControls() {
     <span class="color-fg-muted" id="control-count" role="status" aria-live="polite">${rows.length} controls</span></div>
     <div class="table-wrap" role="region" aria-label="Controls table" tabindex="0"><table><thead><tr><th scope="col">Control</th><th scope="col">Pillar / area</th><th scope="col">Type</th><th scope="col">Weight</th><th scope="col">Status</th><th scope="col">Finding</th></tr></thead><tbody>${
     rows.map((c) => `<tr><td><strong>${esc(c.id)}</strong><br>${esc(c.title)}</td><td>${esc(pillarName(c.pillar))}<br><span class="color-fg-muted text-small">${esc(c.area)}</span></td><td>${esc(c.source)}</td><td>${c.weight}</td><td>${pill(c.status)}</td>
-      <td>${findingText(c)}${evidenceCoverageText(c)}${c.notes ? `<div class="text-small color-fg-muted">Notes: ${esc(c.notes)}</div>` : ''}<details><summary>Recommendation</summary>${esc(c.remediation)}${rationale(c)}<div class="text-small">${refs(c.references)}</div></details>
+      <td>${findingText(c)}${c.notes ? `<div class="text-small color-fg-muted">Notes: ${esc(c.notes)}</div>` : ''}<details><summary>Recommendation</summary>${esc(c.remediation)}${rationale(c)}<div class="text-small">${refs(c.references)}</div></details>
         ${c.status === 'pass' || c.status === 'not_applicable' ? '' : `<div class="implementation-actions"><button class="btn btn-sm" type="button" data-task="${esc(c.id)}" aria-label="Download task for ${esc(c.id)}: ${esc(c.title)}">Download task</button>
         <span class="color-fg-muted text-small">Manual implementation or task export only</span>
         ${documentationLink(c.references)} ${implementationGuideLink()}</div>`}</td></tr>`).join('')
