@@ -154,3 +154,21 @@ test('security configuration script refuses to reuse a same-named configuration 
   assert.match(dry.stdout, /Reusing existing configuration 7/);
   assert.match(dry.stdout, /DRY RUN: PUT \/orgs\/octo\/code-security\/configurations\/7\/defaults/);
 });
+
+test('scripts are not generated for API URLs with a custom port', () => {
+  const c = control('SEC-09', 'organization', [{ name: 'octo', status: 'fail' }]);
+  assert.equal(remediationScriptFor(c, { apiUrl: 'https://ghes.example.com:8443/api/v3' }), null);
+});
+
+test('security configuration attachment reports failed repository attachments', { skip }, () => {
+  const { script } = remediationScriptFor(control('SEC-05', 'organization', [{ name: 'octo', status: 'fail' }]));
+  const responses = {
+    'getGET/orgs/octo/code-security/configurations': '7\tenabled/enabled/enabled/enabled/enabled\tAssessment baseline\n',
+    'getGET/orgs/octo/code-security/configurations/defaults': 'all\t7\n',
+    'getGET/orgs/octo/code-security/configurations/7/repositories': 'attached\tocto/app\nfailed\tocto/web\n',
+  };
+  const result = runScript(script.replace('ATTACH_SCOPE=""', 'ATTACH_SCOPE=all'), responses, ['--apply'], { GH_TOKEN: 'test' });
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /rollback above covers defaults only/);
+  assert.match(result.stderr, /octo \(repository attachment failed\)/);
+});

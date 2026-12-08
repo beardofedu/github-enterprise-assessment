@@ -131,7 +131,7 @@ bash gov-05-remediate.sh --apply</code></pre>
         <li><strong>Requests:</strong> <code>POST /orgs/{org}/code-security/configurations</code> (unless a configuration with the same name exists), then <code>PUT /orgs/{org}/code-security/configurations/{configuration_id}/defaults</code>. Optionally <code>POST .../{configuration_id}/attach</code>.</li>
         <li><strong>Fine-grained:</strong> Organization permissions → Administration: Read and write.</li>
         <li><strong>Classic:</strong> <code>write:org</code>. <strong>Role:</strong> organization owner or security manager.</li>
-        <li><strong>Choices:</strong> the configuration enables secret scanning, push protection, Dependabot alerts and security updates, and code scanning default setup, unenforced by default. Attaching it to existing repositories is skipped unless you set <code>ATTACH_SCOPE</code>, because it changes many repositories and can consume Advanced Security licenses.</li>
+        <li><strong>Choices:</strong> the configuration enables secret scanning, push protection, Dependabot alerts and security updates, and code scanning default setup, unenforced by default. Attaching it to existing repositories is skipped unless you set <code>ATTACH_SCOPE</code>, because it changes many repositories and can consume Advanced Security licenses. The printed rollback covers defaults only: deleting the configuration keeps the settings it applied to repositories, so record repository settings before attaching. After applying, the script reports repositories whose attachment failed or is still in progress.</li>
       </ul>
 
       <h3 id="sec-08">SEC-08: Allowed actions</h3>

@@ -6,7 +6,7 @@ import { hostForApiUrl } from './permissions.js';
 const GUIDE_URL = 'https://beardofedu.github.io/github-enterprise-assessment/remediation-scripts.html';
 const ORG_NAME = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
 const REPO_NAME = /^[A-Za-z0-9._-]{1,100}$/;
-const HOST_NAME = /^[A-Za-z0-9.-]+(?::[0-9]+)?$/;
+const HOST_NAME = /^[A-Za-z0-9.-]+$/;
 
 const ORG_ADMIN = {
   fineGrained: 'Organization permissions: Administration (read and write)',
@@ -430,6 +430,8 @@ function securityConfigurationSpec() {
         'echo "Rollback: restore the defaults listed above with PUT .../configurations/{id}/defaults, then delete configuration $id if it was created."',
         'write PUT "/orgs/$org/code-security/configurations/$id/defaults" "{\\"default_for_new_repos\\":\\"$DEFAULT_FOR_NEW_REPOS\\"}" || { FAILURES+=("$org"); continue; }',
         'if [[ -n $ATTACH_SCOPE ]]; then',
+        '  echo "WARNING: the rollback above covers defaults only. Attaching changes existing repositories\' configuration and security settings;"',
+        '  echo "         deleting the configuration later keeps those settings. Record each repository\'s current settings before applying."',
         '  write POST "/orgs/$org/code-security/configurations/$id/attach" "{\\"scope\\":\\"$ATTACH_SCOPE\\"}" || { FAILURES+=("$org"); continue; }',
         'else',
         '  echo "Skipping attachment to existing repositories (ATTACH_SCOPE is empty)."',
@@ -438,6 +440,12 @@ function securityConfigurationSpec() {
         '  after=$(api "/orgs/$org/code-security/configurations/defaults" --jq \'.[] | "\\(.default_for_new_repos)\\t\\(.configuration.id)"\')',
         '  echo "Verified defaults:"; printf \'%s\\n\' "$after"',
         '  grep -qE "^[a-z_]+$(printf \'\\t\')$id\\$" <<<"$after" || FAILURES+=("$org (verification)")',
+        '  if [[ -n $ATTACH_SCOPE ]]; then',
+        '    attached=$(api "/orgs/$org/code-security/configurations/$id/repositories" --paginate --jq \'.[] | "\\(.status)\\t\\(.repository.full_name)"\') || { FAILURES+=("$org (attachment status read failed)"); continue; }',
+        '    echo "Repository attachment status:"; printf \'%s\\n\' "${attached:-  (none yet)}"',
+        '    if grep -q "^failed" <<<"$attached"; then FAILURES+=("$org (repository attachment failed)"); fi',
+        '    if grep -qE "^(attaching|updating)" <<<"$attached"; then FAILURES+=("$org (attachment still in progress; check again later)"); fi',
+        '  fi',
         'fi',
       ]),
     ],
@@ -459,6 +467,8 @@ export function remediationScriptFor(control, { apiUrl, generatedAt } = {}) {
   if (!valid.length) return null;
   let host;
   try {
+    // Scripts use gh --hostname, which cannot carry a custom port; skip rather than target another endpoint.
+    if (apiUrl && new URL(apiUrl).port) return null;
     host = hostForApiUrl(apiUrl);
   } catch {
     return null;
