@@ -64,6 +64,10 @@ Reports can also be downloaded from the dashboard. HTML reports include Primer C
 
 To compare two saved JSON assessment reports, run `node bin/gh-waf-assess.js compare --before old-assessment.json --after new-assessment.json --skip-update-check`. The comparison lists observed status transitions and warns when rubric, scope, sampling, or evidence availability changed, or when older reports lack comparison metadata. A transition is not proof of remediation: verify comparable access, scope, and evidence, particularly when warnings appear. Add `--format json` for machine-readable output. Keep both reports secure.
 
+### Optional remediation scripts
+
+For failing or partial controls with reliable APIs (GOV-05, GOV-06, GOV-07, GOV-08, SEC-01 to SEC-05, SEC-08, and SEC-09), **Download task** also includes a Bash script that uses `gh api` and is pre-filled with the affected organizations or repositories. The tool only generates the text; it never runs scripts or sends write requests. Scripts default to a dry run that prints current values, rollback values, and planned requests. `--apply` requires a separate short-lived token in `GH_TOKEN` (or `GH_ENTERPRISE_TOKEN` for GitHub Enterprise Server), and the script verifies each change. Ruleset and code security configuration scripts are templates that need organization-specific choices. Identity provider, two-factor authentication, IP allow list, and audit log streaming controls have written guidance only. See the [remediation scripts guide](https://beardofedu.github.io/github-enterprise-assessment/remediation-scripts.html) for the token permissions each setting needs.
+
 ## Access and coverage
 
 Use an identity with access to the enterprise and its organizations. Enterprise-owner and organization-owner permissions may be needed for administrative settings; repository and security-alert visibility also depends on the identity's access. For a classic personal access token or `gh` OAuth token, scopes such as `read:enterprise`, `read:org`, `repo`, `security_events`, and `read:audit_log` may be needed depending on the checks and repositories. Enterprise audit-log streaming endpoints require a classic token with `read:audit_log`. Authorize the token for SAML SSO where required.
@@ -119,7 +123,7 @@ The accessibility test requires Playwright's Chromium browser. If it is not inst
 
 ### Documentation site
 
-The static user guide and changelog live in [`docs/index.html`](docs/index.html) and [`docs/changelog.html`](docs/changelog.html). To preview them locally, install dependencies and generate the Primer stylesheet:
+The static user guide, remediation scripts guide, and changelog live in [`docs/index.html`](docs/index.html), [`docs/remediation-scripts.html`](docs/remediation-scripts.html), and [`docs/changelog.html`](docs/changelog.html). To preview them locally, install dependencies and generate the Primer stylesheet:
 
 ```sh
 npm ci

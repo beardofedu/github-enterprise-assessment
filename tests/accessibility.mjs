@@ -254,6 +254,7 @@ async function assertRepositoryAdminGuidance(page, assessment) {
   const control = next.controls.find((item) => item.id === "SEC-01");
   control.status = "unknown";
   control.finding = "Repository security settings were not returned.";
+  control.remediationScript = null;
   const access = {
     scopes: ["repo"],
     command: "gh auth refresh -h github.com -s repo",
@@ -349,6 +350,16 @@ try {
     const affected = scoped.details.breakdown.items.filter((item) => item.status === "fail" || item.status === "partial");
     assert.ok(scopedTask.includes(`**Known affected ${scoped.details.breakdown.kind === "repository" ? "repositories" : "organizations"}:** ${affected.length}`));
     assert.ok(scopedTask.includes(affected[0].name));
+    const scripted = assessment.controls.find((control) => control.remediationScript && assessment.improvements.some((item) => item.id === control.id));
+    assert.ok(scripted, "demo should contain an improvement with a remediation script");
+    const scriptedDownloadPromise = page.waitForEvent("download");
+    await page.locator(`#tab-improvements [data-task="${scripted.id}"]`).click();
+    let scriptedTask = "";
+    for await (const chunk of await (await scriptedDownloadPromise).createReadStream()) scriptedTask += chunk.toString();
+    assert.match(scriptedTask, /## Optional remediation script/);
+    assert.match(scriptedTask, /never runs this script/);
+    assert.ok(scriptedTask.includes(`\`${scripted.remediationScript.access.classic}\``));
+    assert.ok(scriptedTask.includes(`\`\`\`bash\n${scripted.remediationScript.script.trimEnd()}\n\`\`\``));
     assert.ok(await page.locator("#tab-improvements a[href='/implementation-guide']").count());
 
     await page.getByRole("tab", { name: "Questionnaire" }).click();

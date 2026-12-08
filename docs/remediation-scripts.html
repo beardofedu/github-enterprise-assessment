@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en" data-color-mode="auto" data-light-theme="light" data-dark-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Review and run optional GitHub Enterprise Assessment remediation scripts with a separate, short-lived token.">
+  <title>Remediation scripts | GitHub Enterprise Assessment</title>
+  <link rel="stylesheet" href="primer.css">
+  <link rel="stylesheet" href="site.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="Header flex-wrap px-3 px-md-5">
+    <nav class="d-flex flex-wrap flex-items-center width-full" aria-label="Main navigation">
+      <div class="Header-item Header-item--full"><a class="Header-link f4 d-flex flex-items-center" href="index.html"><svg class="octicon mr-2" height="24" width="24" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z"></path></svg>GitHub Enterprise Assessment</a></div>
+      <div class="Header-item"><a class="Header-link" href="index.html">User guide</a></div>
+      <div class="Header-item"><a class="Header-link" href="remediation-scripts.html" aria-current="page">Remediation scripts</a></div>
+      <div class="Header-item"><a class="Header-link" href="changelog.html">Changelog</a></div>
+      <div class="Header-item mr-0"><a class="Header-link" href="https://github.com/beardofedu/github-enterprise-assessment">Source on GitHub</a></div>
+    </nav>
+  </header>
+  <main id="main" class="container-lg px-3 px-md-5 py-6">
+    <p class="Label Label--accent mb-3">Optional · Manual · Separate credential</p>
+    <h1 class="f1 lh-condensed mb-3 col-lg-9">Remediation scripts and the tokens they need</h1>
+    <p class="f3 color-fg-muted col-lg-9 mb-4">Some exported tasks include a Bash script that an administrator can review and run to change a setting. The assessment stays read-only: it generates the script as text and never runs it.</p>
+    <p class="flash flash-warn my-3">Scripts change enterprise settings that can block developers, consume Advanced Security licenses, or remove access. Agree on the change with the owners, follow your change-control process, and run a dry run first.</p>
+    <nav class="Box color-bg-subtle px-3 py-2 my-4" aria-label="On this page">
+      <ul class="toc list-style-none d-flex flex-wrap">
+        <li><a class="Link--primary" href="#how">How scripts work</a></li>
+        <li><a class="Link--primary" href="#token">Create a token</a></li>
+        <li><a class="Link--primary" href="#run">Run a script</a></li>
+        <li><a class="Link--primary" href="#settings">Access by setting</a></li>
+        <li><a class="Link--primary" href="#not-scripted">Not scripted</a></li>
+      </ul>
+    </nav>
+
+    <section class="markdown-body mt-6" id="how">
+      <h2>How scripts work</h2>
+      <p>When an automated control fails or partially passes and has a reliable API, <strong>Download task</strong> adds an <em>Optional remediation script</em> section to the Markdown task. The script lists the affected organizations or repositories from your evidence. Only names that match GitHub naming rules are included, and the script checks them again before use.</p>
+      <ul>
+        <li><strong>Dry run by default.</strong> Without arguments, a script reads current values, prints them and their rollback request, and prints the planned writes. Only <code>--apply</code> sends write requests.</li>
+        <li><strong>Separate credential.</strong> <code>--apply</code> refuses to run unless <code>GH_TOKEN</code> (GitHub.com and GHE.com) or <code>GH_ENTERPRISE_TOKEN</code> (GitHub Enterprise Server) is set, so changes are not made with your stored GitHub CLI login.</li>
+        <li><strong>Verify after apply.</strong> Scripts read each setting back, report mismatches, continue with other targets after a failure, and exit non-zero if anything failed.</li>
+        <li><strong>Templates.</strong> Rulesets and code security configurations need organization-specific choices. Those scripts are marked as templates; edit the marked values before applying. Placeholder values prevent <code>--apply</code>.</li>
+      </ul>
+      <p>Scripts need Bash 3.2 or later and the <a href="https://cli.github.com/">GitHub CLI</a>. They use REST API version 2022-11-28.</p>
+    </section>
+
+    <section class="markdown-body mt-6" id="token">
+      <h2>Create a short-lived remediation token</h2>
+      <p>Do not reuse the assessment token. Create a token with only the access listed for the script, a short expiration, and revoke it when you finish.</p>
+      <h3>Fine-grained personal access token (recommended)</h3>
+      <ol>
+        <li>In GitHub, open <strong>Settings → Developer settings → Personal access tokens → Fine-grained tokens</strong>, then choose <strong>Generate new token</strong>.</li>
+        <li>Set <strong>Resource owner</strong> to the organization. Each fine-grained token targets one owner, so create one token per organization or run scripts one organization at a time.</li>
+        <li>Choose the shortest practical <strong>Expiration</strong>, such as 1 day.</li>
+        <li>For organization settings, add the <strong>Organization permissions</strong> listed in the <a href="#settings">table</a>. For repository settings, choose <strong>Only select repositories</strong>, select the listed repositories, and add the <strong>Repository permissions</strong>.</li>
+        <li>Generate the token. If the organization requires approval for fine-grained tokens, an owner must approve the request before it works.</li>
+      </ol>
+      <p>Your account must also hold the role listed for each setting; token permissions cannot exceed your own access. Fine-grained tokens cannot manage enterprise-enforced code security configurations.</p>
+      <h3>Personal access token (classic)</h3>
+      <p>Use a classic token only if fine-grained tokens are unavailable, for example on older GitHub Enterprise Server versions. Classic scopes apply to every organization you can access, so set a short expiration and select only the listed scope. Choose <strong>Configure SSO</strong> on the token to authorize it for organizations that use SAML single sign-on.</p>
+    </section>
+
+    <section class="markdown-body mt-6" id="run">
+      <h2>Run a script</h2>
+      <ol>
+        <li>Save the script block from the task as the suggested file name, for example <code>gov-05-remediate.sh</code>, and review it. Edit the target list to match the approved scope.</li>
+        <li>Run a dry run with your normal GitHub CLI login or the new token: <code>bash gov-05-remediate.sh</code>. Keep the output; it contains the current values for rollback.</li>
+        <li>Enter the token without echoing it, then apply:
+          <pre><code>read -rs GH_TOKEN &amp;&amp; export GH_TOKEN
+bash gov-05-remediate.sh --apply</code></pre>
+          For GitHub Enterprise Server, use <code>GH_ENTERPRISE_TOKEN</code> instead.</li>
+        <li>Clear the variable with <code>unset GH_TOKEN</code>, revoke the token, and collect fresh evidence to confirm the result.</li>
+      </ol>
+    </section>
+
+    <section class="markdown-body mt-6" id="settings">
+      <h2>Access by setting</h2>
+      <p>Permissions come from the GitHub REST API documentation for each endpoint. Organization permissions apply to organization-level scripts; repository permissions apply to the selected repositories.</p>
+
+      <h3 id="gov-05">GOV-05: Base repository permission</h3>
+      <ul>
+        <li><strong>Request:</strong> <code>PATCH /orgs/{org}</code> with <code>default_repository_permission</code> set to <code>read</code> (or <code>none</code>).</li>
+        <li><strong>Fine-grained:</strong> Organization permissions → Administration: Read and write.</li>
+        <li><strong>Classic:</strong> <code>admin:org</code>. <strong>Role:</strong> organization owner.</li>
+        <li><strong>Before applying:</strong> grant needed write access through teams; lowering the base permission removes access that members may rely on.</li>
+      </ul>
+
+      <h3 id="gov-06">GOV-06: Public repository creation</h3>
+      <ul>
+        <li><strong>Request:</strong> <code>PATCH /orgs/{org}</code> with <code>members_can_create_public_repositories: false</code>.</li>
+        <li><strong>Fine-grained:</strong> Organization permissions → Administration: Read and write.</li>
+        <li><strong>Classic:</strong> <code>admin:org</code>. <strong>Role:</strong> organization owner.</li>
+        <li><strong>Note:</strong> an enterprise repository-creation policy can override or block this setting.</li>
+      </ul>
+
+      <h3 id="gov-07">GOV-07: Default-branch pull request ruleset (template)</h3>
+      <ul>
+        <li><strong>Request:</strong> <code>POST /orgs/{org}/rulesets</code> targeting <code>~DEFAULT_BRANCH</code> in <code>~ALL</code> repositories with a <code>pull_request</code> rule.</li>
+        <li><strong>Fine-grained:</strong> Organization permissions → Administration: Read and write.</li>
+        <li><strong>Classic:</strong> <code>admin:org</code>. <strong>Role:</strong> organization owner.</li>
+        <li><strong>Choices:</strong> review approval count, bypass actors, and repository targeting. The default <code>evaluate</code> enforcement requires GitHub Enterprise; change it to <code>active</code> to enforce. The script skips organizations that already have a ruleset with the same name.</li>
+      </ul>
+
+      <h3 id="gov-08">GOV-08: Required status checks ruleset (template)</h3>
+      <ul>
+        <li><strong>Request:</strong> <code>POST /orgs/{org}/rulesets</code> with a <code>required_status_checks</code> rule on default branches.</li>
+        <li><strong>Fine-grained:</strong> Organization permissions → Administration: Read and write.</li>
+        <li><strong>Classic:</strong> <code>admin:org</code>. <strong>Role:</strong> organization owner.</li>
+        <li><strong>Choices:</strong> replace <code>REPLACE_WITH_CHECK_NAME</code> with check names your CI reports. A required check that never reports blocks merging.</li>
+      </ul>
+
+      <h3 id="sec-01">SEC-01 and SEC-02: Secret scanning and push protection</h3>
+      <ul id="sec-02">
+        <li><strong>Request:</strong> <code>PATCH /repos/{owner}/{repo}</code> with <code>security_and_analysis.secret_scanning</code> (and, for SEC-02, <code>secret_scanning_push_protection</code>) set to <code>enabled</code>.</li>
+        <li><strong>Fine-grained:</strong> Repository permissions → Administration: Read and write, for the selected repositories.</li>
+        <li><strong>Classic:</strong> <code>repo</code>. <strong>Role:</strong> repository administrator, organization owner, or security manager.</li>
+        <li><strong>Note:</strong> private and internal repositories need GitHub Secret Protection licensing. For organization-wide coverage, prefer the <a href="#sec-05">SEC-05 configuration script</a>.</li>
+      </ul>
+
+      <h3 id="sec-03">SEC-03: Dependabot security updates</h3>
+      <ul>
+        <li><strong>Requests:</strong> <code>PUT /repos/{owner}/{repo}/vulnerability-alerts</code> (only if Dependabot alerts are off), then <code>PUT /repos/{owner}/{repo}/automated-security-fixes</code>.</li>
+        <li><strong>Fine-grained:</strong> Repository permissions → Administration: Read and write, for the selected repositories.</li>
+        <li><strong>Classic:</strong> <code>repo</code>. <strong>Role:</strong> repository administrator, organization owner, or security manager.</li>
+      </ul>
+
+      <h3 id="sec-04">SEC-04 and SEC-05: Code security configuration (template)</h3>
+      <ul id="sec-05">
+        <li><strong>Requests:</strong> <code>POST /orgs/{org}/code-security/configurations</code> (unless a configuration with the same name exists), then <code>PUT /orgs/{org}/code-security/configurations/{configuration_id}/defaults</code>. Optionally <code>POST .../{configuration_id}/attach</code>.</li>
+        <li><strong>Fine-grained:</strong> Organization permissions → Administration: Read and write.</li>
+        <li><strong>Classic:</strong> <code>write:org</code>. <strong>Role:</strong> organization owner or security manager.</li>
+        <li><strong>Choices:</strong> the configuration enables secret scanning, push protection, Dependabot alerts and security updates, and code scanning default setup, unenforced by default. Attaching it to existing repositories is skipped unless you set <code>ATTACH_SCOPE</code>, because it changes many repositories and can consume Advanced Security licenses. The printed rollback covers defaults only: deleting the configuration keeps the settings it applied to repositories, so record repository settings before attaching. After applying, the script reports repositories whose attachment failed or is still in progress.</li>
+      </ul>
+
+      <h3 id="sec-08">SEC-08: Allowed actions</h3>
+      <ul>
+        <li><strong>Requests:</strong> <code>PUT /orgs/{org}/actions/permissions</code> with <code>allowed_actions: selected</code> (keeping the current <code>enabled_repositories</code>), then <code>PUT /orgs/{org}/actions/permissions/selected-actions</code>.</li>
+        <li><strong>Fine-grained:</strong> Organization permissions → Administration: Read and write.</li>
+        <li><strong>Classic:</strong> <code>admin:org</code>. <strong>Role:</strong> organization owner.</li>
+        <li><strong>Choices:</strong> inventory the actions your workflows use and add approved patterns to <code>ALLOWED_PATTERNS</code>. Workflows that use other actions fail after the change.</li>
+      </ul>
+
+      <h3 id="sec-09">SEC-09: Default <code>GITHUB_TOKEN</code> permissions</h3>
+      <ul>
+        <li><strong>Request:</strong> <code>PUT /orgs/{org}/actions/permissions/workflow</code> with <code>default_workflow_permissions: read</code> and <code>can_approve_pull_request_reviews: false</code>.</li>
+        <li><strong>Fine-grained:</strong> Organization permissions → Administration: Read and write.</li>
+        <li><strong>Classic:</strong> <code>admin:org</code>. <strong>Role:</strong> organization owner.</li>
+        <li><strong>Note:</strong> workflows that need write access must declare a <code>permissions</code> block. An enterprise policy can override this setting.</li>
+      </ul>
+    </section>
+
+    <section class="markdown-body mt-6" id="not-scripted">
+      <h2>Settings without scripts</h2>
+      <p>Identity provider configuration, two-factor authentication enforcement, IP allow lists, and audit log streaming can lock people out or affect the whole enterprise. Their tasks include written guidance only; make those changes in the enterprise settings with the appropriate owners. Process and questionnaire controls also have no scripts.</p>
+      <p>See the <a href="index.html#export">user guide</a> for exporting tasks and the <a href="changelog.html">changelog</a> for project changes.</p>
+    </section>
+  </main>
+  <footer class="border-top color-bg-subtle">
+    <p class="container-lg px-3 px-md-5 py-4 mb-0 f6 color-fg-muted">Independent assessment tooling. Documentation on GitHub Pages; your assessment runs locally. <a href="https://github.com/beardofedu/github-enterprise-assessment/blob/main/LICENSE">MIT License</a>.</p>
+  </footer>
+</body>
+</html>

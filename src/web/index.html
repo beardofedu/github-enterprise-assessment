@@ -177,6 +177,8 @@ function downloadTask(control) {
     const links = (control.references || []).filter((url) => {
       try { return new URL(url).protocol === 'https:'; } catch { return false; }
     });
+    const remediation = control.remediationScript;
+    const scriptFile = `${control.id.toLowerCase()}-remediate.sh`;
     const markdown = [
       `# Implement ${control.id}: ${control.title}`,
       '',
@@ -221,6 +223,26 @@ function downloadTask(control) {
       '',
       control.remediation || 'Review the control guidance and define an appropriate implementation.',
       '',
+      ...(remediation ? [
+        '## Optional remediation script',
+        '',
+        `This assessment is read-only and never runs this script. An administrator can review it, save it as \`${scriptFile}\`, and run it manually with a separate, short-lived token.${remediation.template ? ' **This is a template:** complete the marked choices before applying it.' : ''}`,
+        '',
+        `- **Fine-grained personal access token:** ${remediation.access.fineGrained}`,
+        `- **Personal access token (classic) scope:** \`${remediation.access.classic}\``,
+        `- **Role:** ${remediation.access.role}`,
+        `- **Token guide:** ${remediation.guide}`,
+        '',
+        '1. Create the token with the access above and a short expiration, and authorize it for SAML SSO if required.',
+        `2. Review the script, then run a dry run: \`bash ${scriptFile}\`. It reads current values and prints planned requests and rollback values without changing GitHub.`,
+        `3. Store the token without echoing it, then apply: \`read -rs ${remediation.tokenVariable} && export ${remediation.tokenVariable} && bash ${scriptFile} --apply\`.`,
+        `4. Run \`unset ${remediation.tokenVariable}\` and revoke the token, then re-run collection.`,
+        '',
+        '```bash',
+        remediation.script.trimEnd(),
+        '```',
+        '',
+      ] : []),
       ...(control.benefits ? ['## Why implement it', '', control.benefits, ''] : []),
       ...(control.considerations ? ['## Considerations and when it may not fit', '', control.considerations, ''] : []),
       '## References',
@@ -234,7 +256,7 @@ function downloadTask(control) {
       '- [ ] Verify the approved success criteria in GitHub or the documented process.',
       '- [ ] Re-run collection and the assessment; review remaining gaps and exceptions.',
       '',
-      'This is a manual task export; downloading it does not change GitHub settings.',
+      `This is a manual task export; downloading it does not change GitHub settings.${remediation ? ' The optional script runs only if an administrator executes it.' : ''}`,
       '',
     ].join('\n');
     const file = new Blob([markdown], { type: 'text/markdown;charset=utf-8' });

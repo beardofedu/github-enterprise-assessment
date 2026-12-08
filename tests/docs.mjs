@@ -6,7 +6,7 @@ import { chromium } from 'playwright';
 const root = new URL('../docs/', import.meta.url);
 const browser = await chromium.launch();
 try {
-  for (const name of ['index.html', 'changelog.html']) {
+  for (const name of ['index.html', 'remediation-scripts.html', 'changelog.html']) {
     for (const width of [1440, 390]) {
       const page = await browser.newPage({ viewport: { width, height: 1050 } });
       await page.goto(new URL(name, root).href);
