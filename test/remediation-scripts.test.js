@@ -26,6 +26,8 @@ done
 body=""; [[ $input -eq 1 ]] && body=$(cat)
 echo "$method $path\${body:+ $body}" >> "$STUB_DIR/log"
 key=$(printf '%s' "$method$path" | tr '/' '_')
+[[ -f "$STUB_DIR/fail$key" ]] && { echo "gh: Server Error (HTTP 500)" >&2; exit 1; }
+[[ -f "$STUB_DIR/404$key" ]] && { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
 if [[ $method != GET ]]; then [[ -f "$STUB_DIR/after$key" ]] && cp "$STUB_DIR/after$key" "$STUB_DIR/get$(printf '%s' "GET$path" | tr '/' '_')"; exit 0; fi
 file="$STUB_DIR/get$key"
 [[ -f $file ]] || exit 1
@@ -110,4 +112,45 @@ test('ruleset templates refuse to apply while placeholders remain', { skip }, ()
   assert.equal(result.status, 2);
   assert.match(result.stderr, /Replace the placeholder values/);
   assert.equal(result.log, '');
+});
+
+test('Dependabot script skips repositories whose current state cannot be read', { skip }, () => {
+  const { script } = remediationScriptFor(control('SEC-03', 'repository', [{ name: 'octo/app', status: 'fail' }, { name: 'octo/web', status: 'fail' }]));
+  const responses = {
+    'getGET/repos/octo/app': '', 'failGET/repos/octo/app/vulnerability-alerts': '',
+    'getGET/repos/octo/web': '', '404GET/repos/octo/web/vulnerability-alerts': '', '404GET/repos/octo/web/automated-security-fixes': '',
+  };
+  const dry = runScript(script, responses);
+  assert.equal(dry.status, 1);
+  assert.match(dry.stderr, /octo\/app \(read failed\)/);
+  assert.doesNotMatch(dry.stdout, /DELETE \/repos\/octo\/app/);
+  assert.match(dry.stdout, /Current Dependabot alerts: disabled; security updates enabled: false/);
+  assert.match(dry.stdout, /DRY RUN: PUT \/repos\/octo\/web\/vulnerability-alerts/);
+});
+
+test('Actions allowlist failure restores the original permissions mode', { skip }, () => {
+  const { script } = remediationScriptFor(control('SEC-08', 'organization', [{ name: 'octo', status: 'fail' }]));
+  const result = runScript(script, { 'getGET/orgs/octo/actions/permissions': 'all all\n', 'failPUT/orgs/octo/actions/permissions/selected-actions': '' }, ['--apply'], { GH_TOKEN: 'test' });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /octo \(selected actions\)/);
+  const writes = result.log.trim().split('\n').filter((line) => line.startsWith('PUT'));
+  assert.equal(writes.at(-1), 'PUT /orgs/octo/actions/permissions {"enabled_repositories":"all","allowed_actions":"all"}');
+});
+
+test('security configuration script refuses to reuse a same-named configuration with weaker settings', { skip }, () => {
+  const { script } = remediationScriptFor(control('SEC-04', 'organization', [{ name: 'octo', status: 'fail' }]));
+  const responses = {
+    'getGET/orgs/octo/code-security/configurations': '7\tenabled/enabled/enabled/enabled/disabled\tAssessment baseline\n',
+    'getGET/orgs/octo/code-security/configurations/defaults': '',
+  };
+  const result = runScript(script, responses, ['--apply'], { GH_TOKEN: 'test' });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /exists without the required settings/);
+  assert.doesNotMatch(result.log, /^(PUT|POST)/m);
+
+  responses['getGET/orgs/octo/code-security/configurations'] = '7\tenabled/enabled/enabled/enabled/enabled\tAssessment baseline\n';
+  const dry = runScript(script, responses);
+  assert.equal(dry.status, 0, dry.stderr);
+  assert.match(dry.stdout, /Reusing existing configuration 7/);
+  assert.match(dry.stdout, /DRY RUN: PUT \/orgs\/octo\/code-security\/configurations\/7\/defaults/);
 });
