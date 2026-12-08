@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { checks as builtInChecks } from './checks.js';
 import { accessRemediation, combinedAccessRemediation } from './permissions.js';
+import { remediationScriptFor } from './remediation-scripts.js';
 
 export const DEFAULT_RUBRIC_PATH = fileURLToPath(new URL('../rubric/well-architected.json', import.meta.url));
 const ANSWERS = new Set(['yes', 'partial', 'no', 'na']);
@@ -146,7 +147,8 @@ export function assess({ rubric, evidence, answers = {}, checks = builtInChecks 
   const controls = rubric.controls.map((control) => {
     const evaluated = evaluateControl(control, evidence, answers, rubric, checks);
     const notes = normalizeAnswer(answers[control.id])?.notes || '';
-    return { ...control, ...evaluated, evidenceCoverage: evidenceCoverage(evaluated, evidence), notes, severity: SEVERITY[control.weight] || 'Low' };
+    const assessed = { ...control, ...evaluated, evidenceCoverage: evidenceCoverage(evaluated, evidence), notes, severity: SEVERITY[control.weight] || 'Low' };
+    return { ...assessed, remediationScript: remediationScriptFor(assessed, { apiUrl: evidence.meta?.apiUrl, generatedAt: evidence.meta?.generatedAt }) };
   });
 
   const pillars = rubric.pillars.map((p) => {
