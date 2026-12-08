@@ -66,6 +66,16 @@ To compare two saved JSON assessment reports, run `node bin/gh-waf-assess.js com
 
 ## Access and coverage
 
+### Read-only safeguards
+
+All assessment commands and dashboard actions are read-only with respect to GitHub: they do not apply recommendations or change enterprise, organization, repository, security, or user settings. The API client explicitly sends REST GET requests and parses GraphQL documents before sending them, rejecting mutations, subscriptions, and non-query documents locally. GraphQL queries use HTTP POST, but cannot contain write operations. Authenticated requests do not follow redirects. There is no write-mode flag or remediation action.
+
+Read-only operation does not mean every credential is read-only. Some administrative read endpoints require broad classic scopes such as `repo`, `admin:org`, or `write:org`, which can permit writes in other applications. Prefer read-only fine-grained permissions where supported, accept coverage gaps rather than expanding access unnecessarily, and revoke assessment credentials when finished. Suggested authentication commands are displayed for manual review, never executed by the dashboard.
+
+The app still writes local evidence, answers, reports, and browser preferences. Separately, an application update can change the local application checkout and dependencies only after confirmation; use `--skip-update-check` to disable that check. These local operations do not change the assessed GitHub enterprise.
+
+### Required access
+
 Use an identity with access to the enterprise and its organizations. Enterprise-owner and organization-owner permissions may be needed for administrative settings; repository and security-alert visibility also depends on the identity's access. For a classic personal access token or `gh` OAuth token, scopes such as `read:enterprise`, `read:org`, `repo`, `security_events`, and `read:audit_log` may be needed depending on the checks and repositories. Enterprise audit-log streaming endpoints require a classic token with `read:audit_log`. Authorize the token for SAML SSO where required.
 
 Start with the least access appropriate for your assessment. Limited access, unsupported API fields, and failed requests become coverage gaps rather than failures. Review the dashboard's coverage gaps and the discovery warning before interpreting scores. When a gap is caused by a missing token scope, the dashboard and Markdown report show a copyable `gh auth refresh` command with the required scopes. A fine-grained token or GitHub App installation token may cover a subset of endpoints; GitHub App authentication is not implemented by this tool.

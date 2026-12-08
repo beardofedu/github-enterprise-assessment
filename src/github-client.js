@@ -72,7 +72,11 @@ export class GitHubClient {
 
   async request(pathOrUrl) {
     const url = pathOrUrl.startsWith('http') ? pathOrUrl : `${this.apiUrl}${pathOrUrl}`;
-    const res = await this.startRequest(() => this.fetch(url, { headers: this.headers() }));
+    const res = await this.startRequest(() => this.fetch(url, {
+      method: 'GET',
+      headers: this.headers(),
+      redirect: 'error',
+    }));
     if (!res.ok) {
       let detail = '';
       try {
@@ -110,10 +114,18 @@ export class GitHubClient {
   }
 
   async graphql(query, variables = {}) {
+    const { parse } = await import('graphql/language/parser.js');
+    const document = parse(query);
+    if (!document.definitions.some((definition) => definition.kind === 'OperationDefinition')
+      || document.definitions.some((definition) => definition.kind !== 'FragmentDefinition'
+        && (definition.kind !== 'OperationDefinition' || definition.operation !== 'query'))) {
+      throw new GitHubError('Read-only assessment: only GraphQL query operations are allowed.');
+    }
     const res = await this.startRequest(() => this.fetch(this.graphqlUrl, {
       method: 'POST',
       headers: { ...this.headers(), 'Content-Type': 'application/json' },
       body: JSON.stringify({ query, variables }),
+      redirect: 'error',
     }));
     const body = await res.json().catch(() => ({}));
     if (!res.ok) throw new GitHubError(`GraphQL -> ${res.status}: ${body.message || ''}`, res.status);

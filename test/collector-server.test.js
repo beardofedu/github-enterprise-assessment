@@ -121,6 +121,64 @@ test('GitHub client spaces concurrent request starts when configured', async () 
   assert.ok(started[2] - started[1] >= 25);
 });
 
+test('GitHub client rejects non-query GraphQL documents before sending requests', async () => {
+  const calls = [];
+  const client = new GitHubClient({ token: 't', fetchImpl: async (...args) => { calls.push(args); } });
+  for (const query of [
+    'mutation { deleteRepository(input: { repositoryId: "example" }) { clientMutationId } }',
+    '# query { viewer { login } }\nmutation Change { changeUserStatus(input: {}) { clientMutationId } }',
+    'query Read { viewer { login } } mutation Write { changeUserStatus(input: {}) { clientMutationId } }',
+    'subscription { viewer { login } }',
+    'fragment UserFields on User { login }',
+    'type Example { name: String }',
+    'query {',
+  ]) {
+    await assert.rejects(client.graphql(query), /only GraphQL query operations|Syntax Error/);
+  }
+  assert.equal(calls.length, 0);
+  assert.equal(client.requestCount, 0);
+});
+
+test('GitHub client permits query syntax, fragments, and mutation text in query data', async () => {
+  const calls = [];
+  const client = new GitHubClient({
+    token: 't',
+    fetchImpl: async (url, init) => {
+      calls.push({ url, ...init });
+      return { ok: true, json: async () => ({ data: { viewer: { login: 'example' } } }) };
+    },
+  });
+  for (const query of [
+    '{ viewer { login } }',
+    '# mutation is not an operation here\nquery Read { viewer { ...Fields } } fragment Fields on User { login }',
+    'query Search($term: String!) { search(query: $term, type: REPOSITORY, first: 1) { repositoryCount } }',
+    '{ search(query: "mutation { deleteRepository }", type: REPOSITORY, first: 1) { repositoryCount } }',
+  ]) {
+    const variables = { term: 'mutation' };
+    assert.deepEqual(await client.graphql(query, variables), { viewer: { login: 'example' } });
+    const request = calls.at(-1);
+    assert.equal(request.method, 'POST');
+    assert.equal(request.redirect, 'error');
+    assert.deepEqual(JSON.parse(request.body), { query, variables });
+  }
+  assert.equal(calls.length, 4);
+});
+
+test('GitHub REST reads explicitly use GET and never follow redirects', async () => {
+  const calls = [];
+  const client = new GitHubClient({
+    token: 't',
+    fetchImpl: async (url, init) => {
+      calls.push({ url, ...init });
+      return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ login: 'example' }) };
+    },
+  });
+  assert.deepEqual(await client.get('/user'), { login: 'example' });
+  assert.equal(calls[0].method, 'GET');
+  assert.equal(calls[0].redirect, 'error');
+  assert.equal(calls[0].body, undefined);
+});
+
 test('GitHub client recalculates request spacing after an event-loop stall', async () => {
   const started = [];
   const client = new GitHubClient({
