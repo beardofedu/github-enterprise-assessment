@@ -18,7 +18,8 @@
     "start": "node bin/gh-waf-assess.js"
   },
   "dependencies": {
-    "@primer/css": "^21.0.0"
+    "@primer/css": "^21.0.0",
+    "graphql": "^16.12.0"
   },
   "devDependencies": {
     "axe-core": "^4.10.3",

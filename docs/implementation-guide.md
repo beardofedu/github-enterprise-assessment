@@ -6,7 +6,7 @@ Assessment collection, questionnaire answers, and dashboard actions are read-onl
 
 1. Review the finding and its linked official guidance. A failed or partial result can affect only some organizations or repositories; confirm the scope and fill in the exported owner, effort, dependencies, and success criteria before making changes. Sampled, unavailable, or truncated evidence may omit affected entities.
 2. Agree on the intended policy with enterprise, organization, security, and repository owners as appropriate. Consider exceptions, licensing, availability, and the impact on developers.
-3. Apply the approved change through GitHub settings, a supported API, or your existing configuration-management process. The assessment credential is read-only and the dashboard does not perform writes.
+3. Apply the approved change through GitHub settings, a supported API, or your existing configuration-management process, outside this assessment tool. Assessment requests are read-only, but some required classic token scopes can also permit writes in other applications; do not assume the credential itself is read-only.
 4. Verify the setting in GitHub and re-run collection. For process controls, record the evidence and answer the questionnaire.
 5. Revisit the [official updates digest](official-updates.md) and source links before implementation; GitHub features and available settings change over time.
 
