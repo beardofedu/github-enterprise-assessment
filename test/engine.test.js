@@ -389,6 +389,16 @@ test('post-breach checks do not pass when evidence lists were truncated', () => 
   }
   truncated.orgs['octo-platform'].orgSecrets.data = { items: [], truncated: true };
   assert.equal(byId(assess({ rubric: postBreach, evidence: truncated }), 'PB-01').status, 'unknown');
+  for (const org of Object.values(truncated.orgs)) {
+    org.orgSecrets.data = { items: [{ name: 'ROTATED_SECRET', updated_at: '2026-10-21T00:00:00Z' }], truncated: false };
+  }
+  truncated.orgs['octo-platform'].orgSecrets.data = {
+    items: [{ name: 'STALE_SECRET', updated_at: '2026-10-05T00:00:00Z' }],
+    truncated: true,
+  };
+  const knownFailure = byId(assess({ rubric: postBreach, evidence: truncated }), 'PB-01');
+  assert.equal(knownFailure.status, 'partial');
+  assert.match(knownFailure.finding, /STALE_SECRET/);
   assert.throws(() => validateRubric({ ...postBreach, highRiskAuditActions: ['hook.create', 'hook.create'] }), /highRiskAuditActions/);
 });
 

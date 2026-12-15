@@ -294,7 +294,7 @@ export const checks = {
   },
   'PB-01': (ev) => {
     const window = incidentWindow(ev);
-    return postBreachPerOrg(ev, 'orgSecrets', ({ items, truncated }) => {
+    const evaluated = perOrg(ev, 'orgSecrets', ({ items, truncated }) => {
       if (!window) return { status: 'unknown', note: NO_START };
       if (truncated && !items.some((s) => !(Date.parse(s.updated_at) >= window.start))) {
         return { status: 'unknown', note: 'secret inventory was truncated; not all secrets were reviewed' };
@@ -305,6 +305,11 @@ export const checks = {
       const note = `${stale.length}${truncated ? '+' : ''} of ${items.length} not rotated: ${listSome(stale, 3)}`;
       return { status: stale.length === items.length ? 'fail' : 'partial', note };
     }, 'organization secret rotation since the incident started', { pass: 'All rotated', fail: 'Not rotated' });
+    const truncated = Object.values(ev.orgs || {}).some((org) => org.orgSecrets?.ok && inventory(org.orgSecrets.data).truncated);
+    if (truncated && evaluated.status === 'pass') {
+      return result('unknown', `${evaluated.finding} The secret inventory was truncated; not all secrets could be reviewed.`, evaluated.details);
+    }
+    return evaluated;
   },
   'PB-02': (ev) => {
     const window = incidentWindow(ev);
