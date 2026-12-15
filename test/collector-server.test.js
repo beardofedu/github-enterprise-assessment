@@ -596,8 +596,13 @@ test('run starts the dashboard after collecting incident-window evidence', async
     env: { ...process.env, GH_TOKEN: 'test-token', GITHUB_TOKEN: '' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  t.after(() => {
-    if (child.exitCode === null) child.kill('SIGTERM');
+  t.after(async () => {
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    const exited = new Promise((resolve) => child.once('exit', resolve));
+    child.kill('SIGTERM');
+    const timeout = setTimeout(() => child.kill('SIGKILL'), 2_000);
+    await exited;
+    clearTimeout(timeout);
   });
 
   let output = '';
