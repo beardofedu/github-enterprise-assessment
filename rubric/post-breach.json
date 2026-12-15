@@ -553,7 +553,7 @@
       ]
     },
     {
-      "id": "GOV-14",
+      "id": "PB-33",
       "pillar": "detect",
       "area": "Response",
       "title": "Incident response covers GitHub access and policy violations",
