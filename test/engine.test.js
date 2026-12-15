@@ -328,6 +328,17 @@ test('improvement areas explain why to implement each recommendation and when it
 
 const postBreach = loadRubric(PROFILES['post-breach']);
 const breachSample = JSON.parse(readFileSync(new URL('../examples/sample-evidence-post-breach.json', import.meta.url), 'utf8'));
+const breachEvidence = (selectedRubric = postBreach) => {
+  const evidence = structuredClone(breachSample);
+  for (const org of Object.values(evidence.orgs)) {
+    org.auditLogEvents.data.highRiskActions = [...selectedRubric.highRiskAuditActions].sort();
+    org.auditLogEvents.data.highRisk = Object.fromEntries(
+      Object.entries(org.auditLogEvents.data.highRisk).filter(([action]) =>
+        selectedRubric.highRiskAuditActions.some((prefix) => action === prefix || action.startsWith(`${prefix}.`))),
+    );
+  }
+  return evidence;
+};
 
 test('post-breach rubric validates incident vector mappings', () => {
   assert.deepEqual(postBreach.pillars.map((p) => p.id), ['contain', 'harden', 'detect']);
@@ -343,9 +354,10 @@ test('incident entry points boost related improvements and are recorded in the r
   // Derive expectations from the mappings so the daily mappings workflow can update them without test changes.
   const mapped = (ids) => new Set(postBreach.incidentVectors.filter((v) => ids.includes(v.id)).flatMap((v) => v.controls));
   const base = (i) => Math.round(postBreach.controls.find((c) => c.id === i.id).weight * (1 - byId(a, i.id).score) * 100) / 100;
-  const a = assess({ rubric: postBreach, evidence: breachSample });
-  const relevant = mapped(breachSample.meta.incident.vectors);
-  assert.deepEqual(a.meta.incident.vectors.map((v) => v.id), breachSample.meta.incident.vectors);
+  const evidence = breachEvidence();
+  const a = assess({ rubric: postBreach, evidence });
+  const relevant = mapped(evidence.meta.incident.vectors);
+  assert.deepEqual(a.meta.incident.vectors.map((v) => v.id), evidence.meta.incident.vectors);
   assert.deepEqual(a.meta.incident.relevantControls, [...relevant].sort());
   for (const item of a.improvements) {
     assert.equal(item.incidentRelevant, relevant.has(item.id));
@@ -353,11 +365,11 @@ test('incident entry points boost related improvements and are recorded in the r
   }
   assert.ok(a.improvements.some((i) => i.incidentRelevant) && a.improvements.some((i) => !i.incidentRelevant));
 
-  const other = postBreach.incidentVectors.find((v) => !breachSample.meta.incident.vectors.includes(v.id)).id;
-  const reprioritized = assess({ rubric: postBreach, evidence: breachSample, incident: { ...breachSample.meta.incident, vectors: [other] } });
+  const other = postBreach.incidentVectors.find((v) => !evidence.meta.incident.vectors.includes(v.id)).id;
+  const reprioritized = assess({ rubric: postBreach, evidence, incident: { ...evidence.meta.incident, vectors: [other] } });
   assert.deepEqual(reprioritized.meta.incident.relevantControls, [...mapped([other])].sort());
   assert.notEqual(reprioritized.meta.comparisonContext.incident, a.meta.comparisonContext.incident);
-  assert.equal(assess({ rubric: postBreach, evidence: breachSample, incident: { vectors: [] } }).improvements.every((i) => i.priority === base(i)), true);
+  assert.equal(assess({ rubric: postBreach, evidence, incident: { vectors: [] } }).improvements.every((i) => i.priority === base(i)), true);
 
   const md = renderMarkdown(a);
   assert.match(md, /^# GitHub Enterprise post-breach hardening review/);
@@ -375,11 +387,11 @@ test('incident intake rejects unknown vectors and invalid windows', () => {
   assert.throws(() => resolveIncident(postBreach, { vectors: [], start: '2026-10-20', end: '2026-10-06' }), /before the start/);
   assert.equal(resolveIncident(postBreach, null), null);
   // Post-breach evidence remains assessable with the Well-Architected rubric.
-  assert.equal(assess({ rubric, evidence: breachSample }).meta.incident, undefined);
+  assert.equal(assess({ rubric, evidence: breachEvidence() }).meta.incident, undefined);
 });
 
 test('post-breach checks do not pass when evidence lists were truncated', () => {
-  const truncated = structuredClone(breachSample);
+  const truncated = breachEvidence();
   truncated.orgs['octo-retail'].auditLogEvents.data.truncated = true;
   truncated.orgs['octo-platform'].credentialAuthorizations.data = { items: [], truncated: true };
   const a = assess({ rubric: postBreach, evidence: truncated });
@@ -405,14 +417,14 @@ test('post-breach checks do not pass when evidence lists were truncated', () => 
 });
 
 test('truncated post-breach organization inventories prevent aggregate passes', () => {
-  const credentials = structuredClone(breachSample);
+  const credentials = breachEvidence();
   for (const org of Object.values(credentials.orgs)) {
     org.credentialAuthorizations.data = { items: [], truncated: false };
   }
   credentials.orgs['octo-platform'].credentialAuthorizations.data.truncated = true;
   assert.equal(byId(assess({ rubric: postBreach, evidence: credentials }), 'PB-02').status, 'unknown');
 
-  const audit = structuredClone(breachSample);
+  const audit = breachEvidence();
   for (const org of Object.values(audit.orgs)) {
     org.auditLogEvents.data.highRisk = {};
     org.auditLogEvents.data.truncated = false;
@@ -422,7 +434,7 @@ test('truncated post-breach organization inventories prevent aggregate passes', 
 });
 
 test('truncated organization inventories retain findings but are unassessed in coverage', () => {
-  const evidence = structuredClone(breachSample);
+  const evidence = breachEvidence();
   const org = evidence.orgs['octo-platform'];
   org.credentialAuthorizations.data.truncated = true;
   org.auditLogEvents.data.truncated = true;
@@ -438,13 +450,14 @@ test('truncated organization inventories retain findings but are unassessed in c
 });
 
 test('audit retention gaps remain unassessed across organizations and preserve observed events', () => {
-  const evidence = structuredClone(breachSample);
+  const evidence = breachEvidence();
   for (const org of Object.values(evidence.orgs)) {
     org.auditLogEvents = { ok: true, data: { highRisk: {}, highRiskActions: [...postBreach.highRiskAuditActions], truncated: false, temporalCoverage: { complete: true } } };
   }
   const limited = evidence.orgs['octo-platform'].auditLogEvents.data;
   limited.temporalCoverage.complete = false;
-  for (const highRisk of [{}, { 'hook.create': 1 }]) {
+  const sampleAction = postBreach.highRiskAuditActions[0];
+  for (const highRisk of [{}, ...(sampleAction ? [{ [sampleAction]: 1 }] : [])]) {
     limited.highRisk = highRisk;
     const control = byId(assess({ rubric: postBreach, evidence }), 'PB-06');
     assert.equal(control.status, 'unknown');
@@ -453,12 +466,12 @@ test('audit retention gaps remain unassessed across organizations and preserve o
     const entry = control.details.breakdown.items.find((item) => item.name === 'octo-platform');
     assert.equal(entry.status, 'unknown');
     assert.match(entry.note, /retention/);
-    if (highRisk['hook.create']) assert.match(entry.note, /hook.create ×1/);
+    if (sampleAction && highRisk[sampleAction]) assert.ok(entry.note.includes(`${sampleAction} ×1`));
   }
 });
 
 test('post-breach webhook, installation, and deploy-key truncation remains unassessed', () => {
-  const truncated = structuredClone(breachSample);
+  const truncated = breachEvidence();
   for (const org of Object.values(truncated.orgs)) {
     org.webhooks.data = { items: org.webhooks.data, truncated: true };
     org.appInstallations.data = { items: org.appInstallations.data, truncated: true };
@@ -471,16 +484,26 @@ test('post-breach webhook, installation, and deploy-key truncation remains unass
 });
 
 test('window-dependent post-breach checks evaluate the incident window', () => {
-  const a = assess({ rubric: postBreach, evidence: breachSample });
+  const evidence = breachEvidence();
+  const a = assess({ rubric: postBreach, evidence });
   assert.match(byId(a, 'PB-01').finding, /octo-platform \(1 of 3 not rotated: SLACK_WEBHOOK_URL\)/);
   assert.match(byId(a, 'PB-01').finding, /octo-retail \(2 of 2 not rotated/);
   assert.match(byId(a, 'PB-02').finding, /authorized during the incident window by build-bot/);
   assert.match(byId(a, 'PB-03').finding, /skip TLS verification \(collector\.attacker\.example\)/);
-  assert.match(byId(a, 'PB-06').finding, /repository_ruleset\.update ×2/);
+  const auditCounts = {};
+  for (const org of Object.values(evidence.orgs)) {
+    for (const [action, count] of Object.entries(org.auditLogEvents.data.highRisk)) {
+      auditCounts[action] = (auditCounts[action] || 0) + count;
+    }
+  }
+  const [topAuditAction, topAuditCount] = Object.entries(auditCounts)
+    .sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]))[0] || [];
+  if (topAuditAction) assert.ok(byId(a, 'PB-06').finding.includes(`${topAuditAction} ×${topAuditCount}`));
+  else assert.equal(byId(a, 'PB-06').status, 'pass');
   assert.equal(byId(a, 'PB-05').status, 'partial');
   assert.equal(byId(a, 'PB-07').status, 'partial');
 
-  const noWindow = structuredClone(breachSample);
+  const noWindow = structuredClone(evidence);
   noWindow.meta.incident = { vectors: [], start: null, end: null };
   const b = assess({ rubric: postBreach, evidence: noWindow });
   assert.equal(byId(b, 'PB-01').status, 'unknown');
@@ -488,7 +511,7 @@ test('window-dependent post-breach checks evaluate the incident window', () => {
   assert.match(byId(b, 'PB-04').finding, /review all 2 installation/);
   assert.match(byId(b, 'PB-05').finding, /incident start date not provided/);
   assert.match(byId(postBreach, 'PB-03').question, /all remaining organization webhooks.*TLS certificate validation/i);
-  const preexistingInsecure = structuredClone(breachSample);
+  const preexistingInsecure = structuredClone(evidence);
   for (const org of Object.values(preexistingInsecure.orgs)) {
     for (const hook of org.webhooks.data) {
       if (hook.insecureSsl) {
@@ -501,7 +524,7 @@ test('window-dependent post-breach checks evaluate the incident window', () => {
   assert.notEqual(preexistingResult.status, 'pass');
   assert.match(preexistingResult.finding, /skip TLS verification/);
 
-  const nonHttps = structuredClone(breachSample);
+  const nonHttps = structuredClone(evidence);
   const hook = nonHttps.orgs['octo-retail'].webhooks.data[0];
   hook.https = false;
   hook.insecureSsl = false;
@@ -511,7 +534,7 @@ test('window-dependent post-breach checks evaluate the incident window', () => {
   assert.equal(nonHttpsResult.status, 'fail');
   assert.match(nonHttpsResult.finding, /use non-HTTPS URLs/);
 
-  const unknownScheme = structuredClone(breachSample);
+  const unknownScheme = structuredClone(evidence);
   for (const org of Object.values(unknownScheme.orgs)) {
     for (const remaining of org.webhooks.data) {
       remaining.https = true;
@@ -526,10 +549,11 @@ test('window-dependent post-breach checks evaluate the incident window', () => {
 });
 
 test('assessor answers confirm flagged review findings but cannot override passing checks', () => {
-  const original = assess({ rubric: postBreach, evidence: breachSample });
+  const evidence = breachEvidence();
+  const original = assess({ rubric: postBreach, evidence });
   const confirmationContext = byId(original, 'PB-04').confirmationContext;
   const answers = { 'PB-04': { answer: 'yes', notes: 'repo-sync-helper approved in CHG-123', confirmationContext }, 'PB-07': 'yes' };
-  const a = assess({ rubric: postBreach, evidence: breachSample, answers });
+  const a = assess({ rubric: postBreach, evidence, answers });
   const pb04 = byId(a, 'PB-04');
   assert.equal(pb04.status, 'pass');
   assert.equal(pb04.source, 'assessor-confirmed');
@@ -537,7 +561,7 @@ test('assessor answers confirm flagged review findings but cannot override passi
   assert.match(pb04.automatedFinding, /repo-sync-helper/);
   assert.match(renderMarkdown(a), /Automated finding: .*repo-sync-helper/);
   assert.equal(byId(a, 'PB-07').source, 'automated', 'non-confirmable controls ignore answers when evidence exists');
-  const changedEvidence = structuredClone(breachSample);
+  const changedEvidence = structuredClone(evidence);
   changedEvidence.orgs['octo-platform'].appInstallations.data.push({
     app: 'new-malicious-app', createdAt: '2026-10-10T00:00:00Z', updatedAt: '2026-10-10T00:00:00Z',
   });
@@ -546,27 +570,29 @@ test('assessor answers confirm flagged review findings but cannot override passi
   assert.equal(changed.source, 'automated');
   assert.match(changed.finding, /new-malicious-app/);
   assert.notEqual(changed.confirmationContext, confirmationContext);
-  const sameFindingChanged = structuredClone(breachSample);
+  const sameFindingChanged = structuredClone(evidence);
   sameFindingChanged.orgs['octo-platform'].appInstallations.data
     .find((installation) => installation.app === 'repo-sync-helper').updatedAt = '2026-10-15T00:00:00Z';
   const sameFinding = byId(assess({ rubric: postBreach, evidence: sameFindingChanged, answers }), 'PB-04');
   assert.equal(sameFinding.finding, pb04.automatedFinding);
   assert.equal(sameFinding.source, 'automated');
   assert.notEqual(sameFinding.confirmationContext, confirmationContext);
-  assert.equal(byId(assess({ rubric: postBreach, evidence: breachSample, answers: { 'PB-04': 'yes' } }), 'PB-04').source, 'automated');
-  const clean = structuredClone(breachSample);
+  assert.equal(byId(assess({ rubric: postBreach, evidence, answers: { 'PB-04': 'yes' } }), 'PB-04').source, 'automated');
+  const clean = structuredClone(evidence);
   clean.orgs['octo-retail'].webhooks.data = [];
   clean.orgs['octo-platform'].webhooks.data = clean.orgs['octo-platform'].webhooks.data.slice(0, 1);
   assert.equal(byId(assess({ rubric: postBreach, evidence: clean, answers: { 'PB-03': 'no' } }), 'PB-03').source, 'automated');
 });
 
 test('PB-06 requires evidence counted with the selected rubric high-risk audit actions', () => {
-  const clean = structuredClone(breachSample);
+  const clean = breachEvidence();
   for (const org of Object.values(clean.orgs)) org.auditLogEvents.data.highRisk = {};
   assert.equal(byId(assess({ rubric: postBreach, evidence: clean }), 'PB-06').status, 'pass');
 
-  const changed = { ...postBreach, highRiskAuditActions: [...postBreach.highRiskAuditActions, 'org.remove_member'] };
-  const afterChange = byId(assess({ rubric: changed, evidence: clean }), 'PB-06');
+  const changed = { ...postBreach, highRiskAuditActions: [...postBreach.highRiskAuditActions, 'test.synthetic_action'] };
+  const staleEvidence = breachEvidence(postBreach);
+  for (const org of Object.values(staleEvidence.orgs)) org.auditLogEvents.data.highRisk = {};
+  const afterChange = byId(assess({ rubric: changed, evidence: staleEvidence }), 'PB-06');
   assert.equal(afterChange.status, 'unknown');
   assert.match(afterChange.finding, /changed since collection/);
 

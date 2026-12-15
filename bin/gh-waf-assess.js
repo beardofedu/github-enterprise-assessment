@@ -240,7 +240,9 @@ async function runCollect(values) {
   if (opts.durationMinutes === 0) fail('--duration must be at least 1 minute');
   opts.profile = profileFor(values);
   if (opts.profile === 'post-breach') {
-    opts.incident = await incidentIntake(values, rubricFor(values, opts.profile));
+    const rubric = rubricFor(values, opts.profile);
+    opts.incident = await incidentIntake(values, rubric);
+    opts.highRiskAuditActions = rubric.highRiskAuditActions;
     log('Post-breach collection also reads Actions secret metadata, webhooks, app installations, SSO credential authorizations, deploy keys, and the audit log. Grant read:audit_log, admin:org_hook, and admin:org for full coverage. Secret values and key material are never read.');
   } else if (values['incident-vectors'] || values['incident-start'] || values['incident-end']) {
     fail('Incident options require --profile post-breach');

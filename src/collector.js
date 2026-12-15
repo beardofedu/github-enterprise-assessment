@@ -9,14 +9,14 @@ export const PROFILES = ['well-architected', 'post-breach'];
 // with the post-breach rubric so the daily mappings workflow can update them as data.
 export const HIGH_RISK_AUDIT_ACTIONS = JSON.parse(readFileSync(new URL('../rubric/post-breach.json', import.meta.url), 'utf8')).highRiskAuditActions;
 
-export const isHighRiskAction = (action) => HIGH_RISK_AUDIT_ACTIONS.some((prefix) => action === prefix || action?.startsWith(`${prefix}.`));
+export const isHighRiskAction = (action, actions = HIGH_RISK_AUDIT_ACTIONS) => actions.some((prefix) => action === prefix || action?.startsWith(`${prefix}.`));
 
 function auditPhrase({ start, end }) {
   return end ? `created:${start}..${end}` : `created:>=${start}`;
 }
 
 /** Read-only probes used only by the post-breach profile. Secret values, key material, and full webhook URLs are never stored. */
-function collectPostBreach(client, o, incident) {
+function collectPostBreach(client, o, incident, highRiskAuditActions) {
   const hostOf = (url) => {
     try { return new URL(url).hostname; } catch { return 'unparseable URL'; }
   };
@@ -61,13 +61,13 @@ function collectPostBreach(client, o, incident) {
         const phrase = encodeURIComponent(auditPhrase(incident));
         const { items, truncated } = await client.paginate(`/orgs/${o}/audit-log?phrase=${phrase}&per_page=100`, { max: 1000 });
         const highRisk = {};
-        for (const event of items) if (isHighRiskAction(event.action)) highRisk[event.action] = (highRisk[event.action] || 0) + 1;
+        for (const event of items) if (isHighRiskAction(event.action, highRiskAuditActions)) highRisk[event.action] = (highRisk[event.action] || 0) + 1;
         const eventHashes = items.map((event) => createHash('sha256').update(JSON.stringify(event, (_key, value) =>
           value && typeof value === 'object' && !Array.isArray(value)
             ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)))
             : value)).digest('hex')).sort();
         const eventsDigest = createHash('sha256').update(JSON.stringify(eventHashes)).digest('hex');
-        return { window: { start: incident.start, end: incident.end || null }, scanned: items.length, truncated, highRisk, highRiskActions: [...HIGH_RISK_AUDIT_ACTIONS].sort(), eventsDigest, temporalCoverage };
+        return { window: { start: incident.start, end: incident.end || null }, scanned: items.length, truncated, highRisk, highRiskActions: [...highRiskAuditActions].sort(), eventsDigest, temporalCoverage };
       })
       : Promise.resolve({ ok: false, error: 'Incident start date not provided; audit log was not queried.' }),
   };
@@ -193,7 +193,7 @@ function estimateRequestCount(orgList, repositoryCounts, { enterprise, sampleSiz
   return Math.max(1, estimate);
 }
 
-export async function collectOrg(client, org, { sampleSize = 25, maxRepos = 1000, concurrency = 4, orgInfo, sampleStrategy = 'recent', sampleSeed = 'github-enterprise-assessment', profile = 'well-architected', incident = null } = {}) {
+export async function collectOrg(client, org, { sampleSize = 25, maxRepos = 1000, concurrency = 4, orgInfo, sampleStrategy = 'recent', sampleSeed = 'github-enterprise-assessment', profile = 'well-architected', incident = null, highRiskAuditActions = HIGH_RISK_AUDIT_ACTIONS } = {}) {
   const o = encodeURIComponent(org);
   const settings = orgInfo
     ? Promise.resolve(orgInfo.ok ? { ...orgInfo, data: organizationSettings(orgInfo.data) } : orgInfo)
@@ -258,7 +258,7 @@ export async function collectOrg(client, org, { sampleSize = 25, maxRepos = 1000
     return { items: items.map(slimRepo), truncated };
   });
 
-  const postBreach = profile === 'post-breach' ? collectPostBreach(client, o, incident) : null;
+  const postBreach = profile === 'post-breach' ? collectPostBreach(client, o, incident, highRiskAuditActions) : null;
   const result = {
     settings: await settings,
     rulesets: await rulesets,
@@ -319,7 +319,7 @@ export class EnterpriseUnavailableError extends Error {
   }
 }
 
-export async function collect({ token, apiUrl, enterprise, orgs, tokenOrgFallback = false, sampleSize = 25, sampleStrategy = 'recent', sampleSeed = 'github-enterprise-assessment', maxRepos = 1000, durationMinutes = null, profile = 'well-architected', incident = null, log = () => {}, fetchImpl } = {}) {
+export async function collect({ token, apiUrl, enterprise, orgs, tokenOrgFallback = false, sampleSize = 25, sampleStrategy = 'recent', sampleSeed = 'github-enterprise-assessment', maxRepos = 1000, durationMinutes = null, profile = 'well-architected', incident = null, highRiskAuditActions = HIGH_RISK_AUDIT_ACTIONS, log = () => {}, fetchImpl } = {}) {
   if (!['recent', 'stratified'].includes(sampleStrategy)) throw new Error(`Unknown sample strategy '${sampleStrategy}'`);
   if (!PROFILES.includes(profile)) throw new Error(`Unknown profile '${profile}'`);
   const client = new GitHubClient({ token, apiUrl, fetchImpl });
@@ -378,7 +378,7 @@ export async function collect({ token, apiUrl, enterprise, orgs, tokenOrgFallbac
   const orgEvidence = {};
   for (const org of orgList) {
     log(`Collecting organization '${org}'...`);
-    orgEvidence[org] = await collectOrg(client, org, { sampleSize, sampleStrategy, sampleSeed, maxRepos, orgInfo: orgInfo[org], profile, incident });
+    orgEvidence[org] = await collectOrg(client, org, { sampleSize, sampleStrategy, sampleSeed, maxRepos, orgInfo: orgInfo[org], profile, incident, highRiskAuditActions });
   }
 
   return {

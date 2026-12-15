@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import http from 'node:http';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { collect, EnterpriseUnavailableError, selectRepositorySample, HIGH_RISK_AUDIT_ACTIONS } from '../src/collector.js';
+import { collect, EnterpriseUnavailableError, selectRepositorySample, HIGH_RISK_AUDIT_ACTIONS, isHighRiskAction } from '../src/collector.js';
 import { GitHubClient, graphqlUrlFor } from '../src/github-client.js';
 import { createServer } from '../src/server.js';
 import { assess, loadRubric, PROFILES } from '../src/engine.js';
@@ -495,6 +495,11 @@ test('dashboard imports answers atomically, preserves other answers, and reloads
 
 test('post-breach profile collects incident evidence without secret values, key material, or webhook URLs', async () => {
   const calls = [];
+  const auditEvents = [{ action: 'hook.create' }, { action: 'repo.create' }, { action: 'org.update_member' }, { action: 'hook.create' }];
+  const expectedHighRisk = {};
+  for (const event of auditEvents) {
+    if (isHighRiskAction(event.action)) expectedHighRisk[event.action] = (expectedHighRisk[event.action] || 0) + 1;
+  }
   const routes = {
     '/orgs/acme': { body: { public_repos: 0, total_private_repos: 1 } },
     '/orgs/acme/repos': { body: [{ name: 'r1', archived: false, fork: false, visibility: 'private' }] },
@@ -502,7 +507,7 @@ test('post-breach profile collects incident evidence without secret values, key 
     '/orgs/acme/credential-authorizations': { body: [{ login: 'mona', credential_type: 'personal access token', credential_authorized_at: '2026-10-09T00:00:00Z', token_last_eight: 'abcd1234' }] },
     '/orgs/acme/hooks': { body: [{ id: 1, active: true, config: { url: 'http://evil.example/hook?token=s3cret', insecure_ssl: '1' }, events: ['*'], created_at: '2026-10-10T00:00:00Z', updated_at: '2026-10-10T00:00:00Z' }] },
     '/orgs/acme/installations': { body: { total_count: 1, installations: [{ app_slug: 'helper', created_at: '2026-10-11T00:00:00Z', updated_at: '2026-10-11T00:00:00Z', repository_selection: 'all' }] } },
-    '/orgs/acme/audit-log': { body: [{ action: 'hook.create' }, { action: 'repo.create' }, { action: 'org.update_member' }, { action: 'hook.create' }] },
+    '/orgs/acme/audit-log': { body: auditEvents },
     '/repos/acme/r1/keys': { body: [{ id: 9, key: 'ssh-ed25519 AAAA', read_only: false, created_at: '2026-10-12T00:00:00Z' }] },
   };
   const incident = { vectors: ['leaked-credential'], start: '2026-10-06', end: '2026-10-20' };
@@ -516,7 +521,7 @@ test('post-breach profile collects incident evidence without secret values, key 
   assert.equal(org.webhooks.data.items[0].https, false);
   assert.equal(org.webhooks.data.items[0].insecureSsl, true);
   assert.deepEqual(org.appInstallations.data.items[0].app, 'helper');
-  assert.deepEqual(org.auditLogEvents.data.highRisk, { 'hook.create': 2, 'org.update_member': 1 });
+  assert.deepEqual(org.auditLogEvents.data.highRisk, expectedHighRisk);
   assert.deepEqual(org.auditLogEvents.data.highRiskActions, [...HIGH_RISK_AUDIT_ACTIONS].sort());
   assert.deepEqual(org.repoSample.data[0].deployKeys.data, {
     items: [{ readOnly: false, createdAt: '2026-10-12T00:00:00Z', lastUsed: null }],
@@ -567,7 +572,9 @@ test('post-breach webhook, installation, and deploy-key collectors preserve pagi
 });
 
 test('audit confirmation changes when equally counted events are replaced', async () => {
-  const events = Array.from({ length: 1000 }, (_, id) => ({ action: 'hook.create', id, privateDetail: 'never-store-this', extra: { first: 1, second: 2 } }));
+  const auditAction = 'test.synthetic_action';
+  const events = Array.from({ length: 1000 }, (_, id) => ({ action: auditAction, id, privateDetail: 'never-store-this', extra: { first: 1, second: 2 } }));
+  const rubric = { ...loadRubric(PROFILES['post-breach']), highRiskAuditActions: [auditAction] };
   const collectEvents = async (items) => {
     const routes = {
       '/orgs/acme': { body: { public_repos: 0, total_private_repos: 0 } },
@@ -576,7 +583,7 @@ test('audit confirmation changes when equally counted events are replaced', asyn
     };
     return collect({
       token: 't', apiUrl: 'https://api.test', orgs: ['acme'], profile: 'post-breach',
-      incident: { vectors: [], start: '2026-10-06', end: null }, fetchImpl: mockFetch(routes),
+      incident: { vectors: [], start: '2026-10-06', end: null }, highRiskAuditActions: rubric.highRiskAuditActions, fetchImpl: mockFetch(routes),
     });
   };
   const first = await collectEvents(events);
@@ -591,7 +598,6 @@ test('audit confirmation changes when equally counted events are replaced', asyn
   assert.deepEqual(originalAudit.highRisk, changed.orgs.acme.auditLogEvents.data.highRisk);
   assert.ok(!JSON.stringify(first).includes('never-store-this'));
 
-  const rubric = loadRubric(PROFILES['post-breach']);
   const control = (evidence, answers = {}) => assess({ rubric, evidence, answers }).controls.find((c) => c.id === 'PB-06');
   const confirmationContext = control(first).confirmationContext;
   const answers = { 'PB-06': { answer: 'yes', confirmationContext } };
@@ -640,6 +646,11 @@ test('Cloud audit retention coverage prevents passes for unavailable incident wi
 
 test('run starts the dashboard after collecting incident-window evidence', async (t) => {
   const api = http.createServer((req, res) => {
+    if (req.url.startsWith('/orgs/acme/audit-log')) {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify([{ action: 'hook.create' }, { action: 'org.update_member' }]));
+      return;
+    }
     res.writeHead(404, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ message: 'Not Found' }));
   });
@@ -654,10 +665,14 @@ test('run starts the dashboard after collecting incident-window evidence', async
 
   const dir = mkdtempSync(join(tmpdir(), 'waf-run-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const rubric = { ...loadRubric(PROFILES['post-breach']), highRiskAuditActions: ['org.update_member'] };
+  const rubricPath = join(dir, 'custom-rubric.json');
+  writeFileSync(rubricPath, JSON.stringify(rubric));
   const child = spawn(process.execPath, [
     'bin/gh-waf-assess.js', 'run',
     '--skip-update-check',
     '--profile', 'post-breach',
+    '--rubric', rubricPath,
     '--orgs', 'acme',
     '--incident-start', '2026-10-06',
     '--incident-end', '2026-10-20',
@@ -704,4 +719,8 @@ test('run starts the dashboard after collecting incident-window evidence', async
     start: '2026-10-06',
     end: '2026-10-20',
   });
+  assert.deepEqual(evidence.orgs.acme.auditLogEvents.data.highRisk, { 'org.update_member': 1 });
+  assert.deepEqual(evidence.orgs.acme.auditLogEvents.data.highRiskActions, ['org.update_member']);
+  const auditControl = assess({ rubric, evidence }).controls.find((control) => control.id === 'PB-06');
+  assert.match(auditControl.finding, /org.update_member ×1/);
 });
