@@ -207,6 +207,7 @@ function evaluateControl(control, evidence, answers, rubric, checks) {
       status: r.status,
       finding: r.finding,
       details: r.details ?? {},
+      scope: { apiUrl: evidence.meta?.apiUrl ?? null, enterprise: evidence.meta?.enterprise ?? null, sample: Boolean(evidence.meta?.sample) },
       incident: evidence.meta?.incident ?? null,
       evidence: confirmationEvidence(control, evidence),
       question: control.question ?? null,
