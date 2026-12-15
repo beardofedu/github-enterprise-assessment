@@ -227,7 +227,12 @@ function evaluateControl(control, evidence, answers, rubric, checks) {
 
 export function assess({ rubric, evidence, answers = {}, checks = builtInChecks, incident }) {
   // Evidence collected for the post-breach profile can still be assessed with a rubric that has no incident vectors.
-  const incidentInput = incident === undefined ? (rubric.incidentVectors ? evidence.meta?.incident : null) : incident;
+  const collectedIncident = rubric.incidentVectors ? evidence.meta?.incident : null;
+  const incidentInput = incident === undefined ? collectedIncident
+    : incident === null ? null : { ...collectedIncident, ...incident };
+  if (incidentInput && ['start', 'end'].some((key) => (incidentInput[key] ?? null) !== (collectedIncident?.[key] ?? null))) {
+    throw new Error('Incident window is fixed at collection time; recollect to change it');
+  }
   const incidentContext = resolveIncident(rubric, incidentInput);
   const relevant = new Set(incidentContext?.relevantControls || []);
   const multiplier = rubric.incidentPriorityMultiplier || 2;
