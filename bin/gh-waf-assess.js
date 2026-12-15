@@ -265,9 +265,9 @@ async function runCollect(values) {
   return { evidence, path: out };
 }
 
-function serve(values, evidence) {
+function serve(values, evidence, { collected = false } = {}) {
   const rubric = rubricFor(values, profileFor(values, evidence));
-  const incident = incidentOverride(values, evidence, rubric);
+  const incident = collected ? undefined : incidentOverride(values, evidence, rubric);
   const port = positiveInt(values.port, 'port');
   const answersPath = values.answers;
   let server;
@@ -340,7 +340,7 @@ async function main() {
     case 'run': {
       readPrimerCss();
       const { evidence } = await runCollect(values);
-      serve(values, evidence);
+      serve(values, evidence, { collected: true });
       break;
     }
     case 'rubric': {

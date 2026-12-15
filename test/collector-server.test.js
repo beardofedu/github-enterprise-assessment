@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import http from 'node:http';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { collect, EnterpriseUnavailableError, selectRepositorySample } from '../src/collector.js';
 import { GitHubClient, graphqlUrlFor } from '../src/github-client.js';
 import { createServer } from '../src/server.js';
@@ -562,4 +562,67 @@ test('post-breach webhook, installation, and deploy-key collectors preserve pagi
   assert.equal(org.appInstallations.data.truncated, true);
   assert.equal(org.repoSample.data[0].deployKeys.data.items.length, 500);
   assert.equal(org.repoSample.data[0].deployKeys.data.truncated, true);
+});
+
+test('run starts the dashboard after collecting incident-window evidence', async (t) => {
+  const api = http.createServer((req, res) => {
+    res.writeHead(404, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ message: 'Not Found' }));
+  });
+  await new Promise((resolve) => api.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => api.close(resolve)));
+  const apiPort = api.address().port;
+
+  const portProbe = http.createServer();
+  await new Promise((resolve) => portProbe.listen(0, '127.0.0.1', resolve));
+  const dashboardPort = portProbe.address().port;
+  await new Promise((resolve) => portProbe.close(resolve));
+
+  const dir = mkdtempSync(join(tmpdir(), 'waf-run-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const child = spawn(process.execPath, [
+    'bin/gh-waf-assess.js', 'run',
+    '--skip-update-check',
+    '--profile', 'post-breach',
+    '--orgs', 'acme',
+    '--incident-start', '2026-10-06',
+    '--incident-end', '2026-10-20',
+    '--api-url', `http://127.0.0.1:${apiPort}`,
+    '--port', String(dashboardPort),
+    '--out', join(dir, 'evidence.json'),
+    '--answers', join(dir, 'answers.json'),
+  ], {
+    cwd: new URL('..', import.meta.url),
+    env: { ...process.env, GH_TOKEN: 'test-token', GITHUB_TOKEN: '' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  t.after(() => {
+    if (child.exitCode === null) child.kill('SIGTERM');
+  });
+
+  let output = '';
+  child.stdout.setEncoding('utf8').on('data', (text) => { output += text; });
+  child.stderr.setEncoding('utf8').on('data', (text) => { output += text; });
+  const dashboardStarted = await new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error(`Dashboard did not start. Output:\n${output}`)), 10_000);
+    const check = () => {
+      if (output.includes(`Dashboard: http://127.0.0.1:${dashboardPort}`)) {
+        clearTimeout(timeout);
+        resolve(true);
+      } else if (child.exitCode !== null) {
+        clearTimeout(timeout);
+        reject(new Error(`run exited before starting dashboard (${child.exitCode}). Output:\n${output}`));
+      }
+    };
+    child.stdout.on('data', check);
+    child.stderr.on('data', check);
+    child.on('exit', check);
+  });
+  assert.equal(dashboardStarted, true);
+  const evidence = JSON.parse(readFileSync(join(dir, 'evidence.json'), 'utf8'));
+  assert.deepEqual(evidence.meta.incident, {
+    vectors: [],
+    start: '2026-10-06',
+    end: '2026-10-20',
+  });
 });
