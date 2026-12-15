@@ -32,15 +32,19 @@ function collectPostBreach(client, o, incident) {
         truncated,
       };
     }),
-    webhooks: probe(async () =>
-      (await client.paginate(`/orgs/${o}/hooks?per_page=100`, { max: 500 })).items.map((h) => ({
+    webhooks: probe(async () => {
+      const { items, truncated } = await client.paginate(`/orgs/${o}/hooks?per_page=100`, { max: 500 });
+      return { items: items.map((h) => ({
         id: h.id, active: Boolean(h.active), host: hostOf(h.config?.url), insecureSsl: String(h.config?.insecure_ssl ?? '0') === '1',
         events: h.events || [], createdAt: h.created_at, updatedAt: h.updated_at,
-      }))),
-    appInstallations: probe(async () =>
-      (await client.paginate(`/orgs/${o}/installations?per_page=100`, { max: 500, pick: (d) => d.installations })).items.map((i) => ({
+      })), truncated };
+    }),
+    appInstallations: probe(async () => {
+      const { items, truncated } = await client.paginate(`/orgs/${o}/installations?per_page=100`, { max: 500, pick: (d) => d.installations });
+      return { items: items.map((i) => ({
         app: i.app_slug, createdAt: i.created_at, updatedAt: i.updated_at, repositorySelection: i.repository_selection,
-      }))),
+      })), truncated };
+    }),
     auditLogEvents: incident?.start
       ? probe(async () => {
         const phrase = encodeURIComponent(auditPhrase(incident));
@@ -275,9 +279,13 @@ export async function collectOrg(client, org, { sampleSize = 25, maxRepos = 1000
         });
         const workflows = await probe(async () => (await client.get(`${rp}/actions/workflows?per_page=1`)).total_count ?? 0);
         if (!postBreach) return { name: r.name, codeowners, workflows };
-        const deployKeys = await probe(async () => (await client.paginate(`${rp}/keys?per_page=100`, { max: 500 })).items.map((k) => ({
-          readOnly: Boolean(k.read_only), createdAt: k.created_at, lastUsed: k.last_used ?? null,
-        })));
+        const deployKeys = await probe(async () => {
+          const { items, truncated } = await client.paginate(`${rp}/keys?per_page=100`, { max: 500 });
+          return {
+            items: items.map((k) => ({ readOnly: Boolean(k.read_only), createdAt: k.created_at, lastUsed: k.last_used ?? null })),
+            truncated,
+          };
+        });
         return { name: r.name, codeowners, workflows, deployKeys };
       }),
     );

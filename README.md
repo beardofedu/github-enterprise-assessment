@@ -90,7 +90,7 @@ The incident context is recorded in the evidence file. `serve` and `assess` use 
 
 **Additional read-only evidence.** With `--profile post-breach`, collection also reads organization Actions secret names and update dates, SAML SSO credential authorizations, organization webhooks (destination host names only), GitHub App installations, deploy keys on sampled repositories, and high-risk organization audit log events in the incident window (counted by action). Secret values, key material, credential identifiers, and full webhook URLs are never stored. For full coverage, add the `read:audit_log`, `admin:org_hook`, and `admin:org` scopes; missing access becomes a coverage gap.
 
-**Confirming flagged findings.** Some checks flag items for human review rather than proving a problem: credentials authorized, webhooks or app installations changed, write-enabled deploy keys added, and high-risk audit events during the window. After you verify them, answer the matching question in the questionnaire. The report keeps the automated finding next to your answer and records the source as `assessor-confirmed`.
+**Confirming flagged findings.** Some checks flag items for human review rather than proving a problem: credentials authorized, webhooks or app installations changed, write-enabled deploy keys added, and high-risk audit events during the window. After you verify them, answer the matching question in the questionnaire. Confirmations are tied to the finding and evidence state reviewed; if either changes, the question must be answered again. The report keeps the automated finding next to your answer and records the source as `assessor-confirmed`.
 
 ### Keeping post-breach mappings current
 

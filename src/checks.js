@@ -57,6 +57,19 @@ export function perOrg(evidence, key, fn, label, labels = {}) {
   return result(status, finding, { ...details, score: avg });
 }
 
+function inventory(data) {
+  return Array.isArray(data) ? { items: data, truncated: false } : { items: data?.items || [], truncated: Boolean(data?.truncated) };
+}
+
+function postBreachPerOrg(evidence, key, fn, label, labels = {}) {
+  const evaluated = perOrg(evidence, key, fn, label, labels);
+  const truncated = Object.entries(evidence.orgs || {})
+    .filter(([, org]) => org[key]?.ok && inventory(org[key].data).truncated)
+    .map(([name]) => name);
+  if (!truncated.length) return evaluated;
+  return result('unknown', `${evaluated.finding} The ${label} inventory was truncated for ${listSome(truncated)}; not all items could be reviewed.`, evaluated.details);
+}
+
 function activeRepos(evidence) {
   const repos = [];
   const unavailable = [];
@@ -107,7 +120,7 @@ function repoCoverage(evidence, predicate, { label, pass = 0.9, partial = 0.5, r
   return result(coverage(ratio, { pass, partial }), finding, { ...details, matching, total: scoped.length, ratio });
 }
 
-function sampleCoverage(evidence, field, predicate, { label, pass, partial }) {
+function sampleCoverage(evidence, field, predicate, { label, pass, partial, incompleteBlocksPass = false }) {
   const { repos, unavailable, truncated } = activeRepos(evidence);
   const sampled = sampledRepos(evidence);
   const key = (repo) => `${repo.org}/${repo.name}`;
@@ -122,12 +135,18 @@ function sampleCoverage(evidence, field, predicate, { label, pass, partial }) {
       return { name, status: 'unknown', note };
     }
     if (!sample[field]?.ok) return { name, status: 'unknown', note: sample[field]?.error || 'Check was not collected.' };
-    return { name, status: predicate(sample[field].data) ? 'pass' : 'fail' };
+    const matches = predicate(sample[field].data);
+    if (matches == null) return { name, status: 'unknown', note: 'Inventory was truncated; not all items could be reviewed.' };
+    return { name, status: matches ? 'pass' : 'fail' };
   });
   const details = { breakdown: { kind: 'repository', items, unavailable, truncated, sampled: true } };
-  const assessed = sampled.filter((r) => r[field]?.ok);
+  const sampledItems = items.filter((item) => samples.has(item.name));
+  const assessed = sampledItems.filter((item) => item.status !== 'unknown');
   if (!assessed.length) return result('unknown', `Could not evaluate ${label}: no repository sample was collected.`, details);
-  const matching = assessed.filter((r) => predicate(r[field].data)).length;
+  if (incompleteBlocksPass && sampledItems.some((item) => item.status === 'unknown')) {
+    return result('unknown', `Could not evaluate ${label}: one or more sampled repository inventories are incomplete.`, details);
+  }
+  const matching = assessed.filter((item) => item.status === 'pass').length;
   const ratio = matching / assessed.length;
   return result(coverage(ratio, { pass, partial }), `${matching} of ${assessed.length} sampled active repositories (${pct(ratio)}) ${label}.`, { ...details, matching, total: assessed.length, ratio });
 }
@@ -275,8 +294,11 @@ export const checks = {
   },
   'PB-01': (ev) => {
     const window = incidentWindow(ev);
-    return perOrg(ev, 'orgSecrets', ({ items, truncated }) => {
+    return postBreachPerOrg(ev, 'orgSecrets', ({ items, truncated }) => {
       if (!window) return { status: 'unknown', note: NO_START };
+      if (truncated && !items.some((s) => !(Date.parse(s.updated_at) >= window.start))) {
+        return { status: 'unknown', note: 'secret inventory was truncated; not all secrets were reviewed' };
+      }
       if (!items.length) return { status: 'not_applicable', note: 'no organization secrets' };
       const stale = items.filter((s) => !(Date.parse(s.updated_at) >= window.start)).map((s) => s.name);
       if (!stale.length) return { status: 'pass' };
@@ -296,9 +318,11 @@ export const checks = {
   },
   'PB-03': (ev) => {
     const window = incidentWindow(ev);
-    return perOrg(ev, 'webhooks', (hooks) => {
+    return postBreachPerOrg(ev, 'webhooks', (data) => {
+      const { items: hooks } = inventory(data);
       const insecure = hooks.filter((h) => h.insecureSsl);
       if (insecure.length) return { status: 'fail', note: `${insecure.length} webhook(s) skip TLS verification (${listSome(insecure.map((h) => h.host), 3)})` };
+      if (inventory(data).truncated) return { status: 'unknown', note: 'webhook inventory was truncated; not all hooks were reviewed' };
       if (!hooks.length) return { status: 'pass' };
       if (!window) return { status: 'partial', note: `${NO_START}; review all ${hooks.length} webhook(s)` };
       const changed = hooks.filter((h) => inWindow(window, h.createdAt) || inWindow(window, h.updatedAt));
@@ -308,7 +332,9 @@ export const checks = {
   },
   'PB-04': (ev) => {
     const window = incidentWindow(ev);
-    return perOrg(ev, 'appInstallations', (installs) => {
+    return postBreachPerOrg(ev, 'appInstallations', (data) => {
+      const { items: installs, truncated } = inventory(data);
+      if (truncated) return { status: 'unknown', note: 'app installation inventory was truncated; not all installations were reviewed' };
       if (!installs.length) return { status: 'pass' };
       if (!window) return { status: 'partial', note: `${NO_START}; review all ${installs.length} installation(s)` };
       const changed = installs.filter((i) => inWindow(window, i.createdAt) || inWindow(window, i.updatedAt));
@@ -319,10 +345,14 @@ export const checks = {
   'PB-05': (ev) => {
     const window = incidentWindow(ev);
     const suspicious = (key) => !key.readOnly && (!window || inWindow(window, key.createdAt));
-    return sampleCoverage(ev, 'deployKeys', (keys) => !keys.some(suspicious), {
+    return sampleCoverage(ev, 'deployKeys', (data) => {
+      const { items: keys, truncated } = inventory(data);
+      return truncated ? null : !keys.some(suspicious);
+    }, {
       label: window ? 'have no write-enabled deploy keys added during the incident window' : 'have no write-enabled deploy keys (incident start date not provided)',
       pass: 1,
       partial: 0.9,
+      incompleteBlocksPass: true,
     });
   },
   'PB-06': (ev) =>

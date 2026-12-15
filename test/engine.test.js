@@ -383,7 +383,26 @@ test('post-breach checks do not pass when evidence lists were truncated', () => 
   const a = assess({ rubric: postBreach, evidence: truncated });
   assert.match(byId(a, 'PB-06').finding, /Not assessed: octo-retail/);
   assert.equal(byId(a, 'PB-02').status, 'unknown');
+  for (const org of Object.values(truncated.orgs)) {
+    org.orgSecrets.data.items = org.orgSecrets.data.items.map((secret) => ({ ...secret, updated_at: '2026-10-21T00:00:00Z' }));
+    org.orgSecrets.data.truncated = false;
+  }
+  truncated.orgs['octo-platform'].orgSecrets.data = { items: [], truncated: true };
+  assert.equal(byId(assess({ rubric: postBreach, evidence: truncated }), 'PB-01').status, 'unknown');
   assert.throws(() => validateRubric({ ...postBreach, highRiskAuditActions: ['hook.create', 'hook.create'] }), /highRiskAuditActions/);
+});
+
+test('post-breach webhook, installation, and deploy-key truncation remains unassessed', () => {
+  const truncated = structuredClone(breachSample);
+  for (const org of Object.values(truncated.orgs)) {
+    org.webhooks.data = { items: org.webhooks.data, truncated: true };
+    org.appInstallations.data = { items: org.appInstallations.data, truncated: true };
+    for (const repo of org.repoSample.data) repo.deployKeys.data = { items: repo.deployKeys.data, truncated: true };
+  }
+  const assessment = assess({ rubric: postBreach, evidence: truncated });
+  assert.equal(byId(assessment, 'PB-03').status, 'unknown');
+  assert.equal(byId(assessment, 'PB-04').status, 'unknown');
+  assert.equal(byId(assessment, 'PB-05').status, 'unknown');
 });
 
 test('window-dependent post-breach checks evaluate the incident window', () => {
@@ -403,10 +422,26 @@ test('window-dependent post-breach checks evaluate the incident window', () => {
   assert.equal(byId(b, 'PB-02').status, 'unknown');
   assert.match(byId(b, 'PB-04').finding, /review all 2 installation/);
   assert.match(byId(b, 'PB-05').finding, /incident start date not provided/);
+  assert.match(byId(postBreach, 'PB-03').question, /all remaining organization webhooks.*TLS certificate validation/i);
+  const preexistingInsecure = structuredClone(breachSample);
+  for (const org of Object.values(preexistingInsecure.orgs)) {
+    for (const hook of org.webhooks.data) {
+      if (hook.insecureSsl) {
+        hook.createdAt = '2020-01-01T00:00:00Z';
+        hook.updatedAt = '2020-01-01T00:00:00Z';
+      }
+    }
+  }
+  const preexistingResult = byId(assess({ rubric: postBreach, evidence: preexistingInsecure }), 'PB-03');
+  assert.notEqual(preexistingResult.status, 'pass');
+  assert.match(preexistingResult.finding, /skip TLS verification/);
 });
 
 test('assessor answers confirm flagged review findings but cannot override passing checks', () => {
-  const a = assess({ rubric: postBreach, evidence: breachSample, answers: { 'PB-04': { answer: 'yes', notes: 'repo-sync-helper approved in CHG-123' }, 'PB-07': 'yes' } });
+  const original = assess({ rubric: postBreach, evidence: breachSample });
+  const confirmationContext = byId(original, 'PB-04').confirmationContext;
+  const answers = { 'PB-04': { answer: 'yes', notes: 'repo-sync-helper approved in CHG-123', confirmationContext }, 'PB-07': 'yes' };
+  const a = assess({ rubric: postBreach, evidence: breachSample, answers });
   const pb04 = byId(a, 'PB-04');
   assert.equal(pb04.status, 'pass');
   assert.equal(pb04.source, 'assessor-confirmed');
@@ -414,6 +449,23 @@ test('assessor answers confirm flagged review findings but cannot override passi
   assert.match(pb04.automatedFinding, /repo-sync-helper/);
   assert.match(renderMarkdown(a), /Automated finding: .*repo-sync-helper/);
   assert.equal(byId(a, 'PB-07').source, 'automated', 'non-confirmable controls ignore answers when evidence exists');
+  const changedEvidence = structuredClone(breachSample);
+  changedEvidence.orgs['octo-platform'].appInstallations.data.push({
+    app: 'new-malicious-app', createdAt: '2026-10-10T00:00:00Z', updatedAt: '2026-10-10T00:00:00Z',
+  });
+  const changed = byId(assess({ rubric: postBreach, evidence: changedEvidence, answers }), 'PB-04');
+  assert.equal(changed.status, 'partial');
+  assert.equal(changed.source, 'automated');
+  assert.match(changed.finding, /new-malicious-app/);
+  assert.notEqual(changed.confirmationContext, confirmationContext);
+  const sameFindingChanged = structuredClone(breachSample);
+  sameFindingChanged.orgs['octo-platform'].appInstallations.data
+    .find((installation) => installation.app === 'repo-sync-helper').updatedAt = '2026-10-15T00:00:00Z';
+  const sameFinding = byId(assess({ rubric: postBreach, evidence: sameFindingChanged, answers }), 'PB-04');
+  assert.equal(sameFinding.finding, pb04.automatedFinding);
+  assert.equal(sameFinding.source, 'automated');
+  assert.notEqual(sameFinding.confirmationContext, confirmationContext);
+  assert.equal(byId(assess({ rubric: postBreach, evidence: breachSample, answers: { 'PB-04': 'yes' } }), 'PB-04').source, 'automated');
   const clean = structuredClone(breachSample);
   clean.orgs['octo-retail'].webhooks.data = [];
   clean.orgs['octo-platform'].webhooks.data = clean.orgs['octo-platform'].webhooks.data.slice(0, 1);

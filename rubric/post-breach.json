@@ -147,7 +147,7 @@
       "type": "automated",
       "confirmable": true,
       "weight": 3,
-      "question": "Have all organization webhooks created or changed during the incident window been confirmed as legitimate, or removed?",
+      "question": "Have all remaining organization webhooks been verified to use TLS certificate validation, and have all webhooks created or changed during the incident window been confirmed as legitimate or removed?",
       "description": "A webhook can silently send repository, member, and workflow events to an attacker-controlled endpoint.",
       "remediation": "Confirm the owner and destination of each webhook created or updated during the incident window and delete any you cannot verify. Enable SSL verification on every webhook and rotate webhook secrets.",
       "benefits": "Stops ongoing data exfiltration through event delivery and prevents interception of webhook payloads.",

@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { collect, EnterpriseUnavailableError, selectRepositorySample } from '../src/collector.js';
 import { GitHubClient, graphqlUrlFor } from '../src/github-client.js';
 import { createServer } from '../src/server.js';
-import { loadRubric } from '../src/engine.js';
+import { loadRubric, PROFILES } from '../src/engine.js';
 import { copyFileSync, cpSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -360,6 +360,51 @@ test('dashboard server persists answers and rejects foreign hosts and non-JSON p
   }
 });
 
+test('dashboard binds incident confirmations to the current finding context', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'waf-confirmation-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const answersPath = join(dir, 'answers.json');
+  writeFileSync(answersPath, JSON.stringify({ 'PB-04': 'yes' }));
+  const rubric = loadRubric(PROFILES['post-breach']);
+  const fixture = new URL('../examples/sample-evidence-post-breach.json', import.meta.url);
+  const evidence = JSON.parse(readFileSync(fixture, 'utf8'));
+  const start = async (currentEvidence) => {
+    const portProbe = http.createServer();
+    await new Promise((resolve) => portProbe.listen(0, '127.0.0.1', resolve));
+    const { port } = portProbe.address();
+    await new Promise((resolve) => portProbe.close(resolve));
+    const server = createServer({ rubric, evidence: currentEvidence, answersPath, port });
+    await new Promise((resolve) => server.listen(port, '127.0.0.1', resolve));
+    t.after(() => new Promise((resolve) => server.close(resolve)));
+    return { server, request: (path, init) => fetch(`http://127.0.0.1:${port}${path}`, init) };
+  };
+  const first = await start(evidence);
+  const initial = await (await first.request('/api/assessment')).json();
+  const control = initial.controls.find((item) => item.id === 'PB-04');
+  assert.equal(control.source, 'automated');
+  assert.match(await (await first.request('/')).text(), /data-confirmation-context=/);
+
+  const response = await first.request('/api/answers', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id: 'PB-04', answer: 'yes', notes: 'Reviewed', confirmationContext: control.confirmationContext }),
+  });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).controls.find((item) => item.id === 'PB-04').source, 'assessor-confirmed');
+  assert.equal(JSON.parse(readFileSync(answersPath, 'utf8'))['PB-04'].confirmationContext, control.confirmationContext);
+
+  const changedEvidence = structuredClone(evidence);
+  changedEvidence.orgs['octo-platform'].appInstallations.data.push({
+    app: 'new-malicious-app', createdAt: '2026-10-10T00:00:00Z', updatedAt: '2026-10-10T00:00:00Z',
+  });
+  const restarted = await start(changedEvidence);
+  const changed = await (await restarted.request('/api/assessment')).json();
+  const changedControl = changed.controls.find((item) => item.id === 'PB-04');
+  assert.equal(changedControl.status, 'partial');
+  assert.equal(changedControl.source, 'automated');
+  assert.match(changedControl.finding, /new-malicious-app/);
+});
+
 test('sample evidence cannot trigger GitHub setting writes', async (t) => {
   const rubric = loadRubric();
   const evidence = { meta: { sample: true, organizations: ['acme'] }, orgs: {} };
@@ -467,11 +512,14 @@ test('post-breach profile collects incident evidence without secret values, key 
   assert.deepEqual(ev.meta.incident, incident);
   assert.deepEqual(org.orgSecrets.data.items, [{ name: 'NPM_TOKEN', updated_at: '2026-10-21T00:00:00Z' }]);
   assert.deepEqual(org.credentialAuthorizations.data, { items: [{ login: 'mona', type: 'personal access token', authorizedAt: '2026-10-09T00:00:00Z', accessedAt: null }], truncated: false });
-  assert.equal(org.webhooks.data[0].host, 'evil.example');
-  assert.equal(org.webhooks.data[0].insecureSsl, true);
-  assert.deepEqual(org.appInstallations.data[0].app, 'helper');
+  assert.equal(org.webhooks.data.items[0].host, 'evil.example');
+  assert.equal(org.webhooks.data.items[0].insecureSsl, true);
+  assert.deepEqual(org.appInstallations.data.items[0].app, 'helper');
   assert.deepEqual(org.auditLogEvents.data.highRisk, { 'hook.create': 2, 'org.update_member': 1 });
-  assert.deepEqual(org.repoSample.data[0].deployKeys.data, [{ readOnly: false, createdAt: '2026-10-12T00:00:00Z', lastUsed: null }]);
+  assert.deepEqual(org.repoSample.data[0].deployKeys.data, {
+    items: [{ readOnly: false, createdAt: '2026-10-12T00:00:00Z', lastUsed: null }],
+    truncated: false,
+  });
   const serialized = JSON.stringify(ev);
   for (const sensitive of ['never-returned', 's3cret', 'abcd1234', 'ssh-ed25519']) assert.ok(!serialized.includes(sensitive), `${sensitive} must not be stored`);
   assert.ok(calls.some((c) => c.path === `/orgs/acme/audit-log?phrase=${encodeURIComponent('created:2026-10-06..2026-10-20')}&per_page=100`));
@@ -483,4 +531,35 @@ test('post-breach profile collects incident evidence without secret values, key 
   assert.equal(plain.orgs.acme.webhooks, undefined);
   assert.ok(!defaultCalls.some((c) => /hooks|audit-log|keys|installations|credential|secrets/.test(c.path)));
   await assert.rejects(collect({ profile: 'nope' }), /Unknown profile/);
+});
+
+test('post-breach webhook, installation, and deploy-key collectors preserve pagination truncation', async () => {
+  const many = (mapper) => Array.from({ length: 500 }, (_, index) => mapper(index));
+  const next = '<https://api.test/next?page=2>; rel="next"';
+  const hooks = many((id) => ({ id, config: { url: `https://hooks.example/${id}` } }));
+  const installations = many((id) => ({ app_slug: `app-${id}` }));
+  const keys = many((id) => ({ id, read_only: true }));
+  const routes = {
+    '/orgs/acme': { body: { public_repos: 0, total_private_repos: 1 } },
+    '/orgs/acme/repos': { body: [{ name: 'r1', archived: false, fork: false, visibility: 'private' }] },
+    '/orgs/acme/hooks': { body: hooks, link: next },
+    '/orgs/acme/installations': { body: { installations }, link: next },
+    '/repos/acme/r1/keys': { body: keys, link: next },
+  };
+  const evidence = await collect({
+    token: 't',
+    apiUrl: 'https://api.test',
+    orgs: ['acme'],
+    profile: 'post-breach',
+    incident: { vectors: [], start: '2026-10-06', end: null },
+    sampleSize: 1,
+    fetchImpl: mockFetch(routes),
+  });
+  const org = evidence.orgs.acme;
+  assert.equal(org.webhooks.data.items.length, 500);
+  assert.equal(org.webhooks.data.truncated, true);
+  assert.equal(org.appInstallations.data.items.length, 500);
+  assert.equal(org.appInstallations.data.truncated, true);
+  assert.equal(org.repoSample.data[0].deployKeys.data.items.length, 500);
+  assert.equal(org.repoSample.data[0].deployKeys.data.truncated, true);
 });

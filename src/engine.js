@@ -11,8 +11,15 @@ export const PROFILES = {
   'post-breach': fileURLToPath(new URL('../rubric/post-breach.json', import.meta.url)),
 };
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const CONFIRMATION_CONTEXT = /^[a-f0-9]{64}$/;
 const ANSWERS = new Set(['yes', 'partial', 'no', 'na']);
 const SEVERITY = { 3: 'High', 2: 'Medium', 1: 'Low' };
+const CONFIRMATION_PROBES = {
+  'PB-02': 'credentialAuthorizations',
+  'PB-03': 'webhooks',
+  'PB-04': 'appInstallations',
+  'PB-06': 'auditLogEvents',
+};
 const fingerprint = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const ENTERPRISE_PROBES = ['saml', 'oidc', 'twoFactor', 'ipAllowList', 'auditLogStreams'];
 const ORG_PROBES = ['settings', 'rulesets', 'customProperties', 'owners', 'actionsPermissions', 'workflowPermissions', 'runnerGroups', 'selfHostedRunners', 'securityConfigurations', 'securityConfigurationDefaults', 'dependabotCriticalHigh', 'secretScanningOpen', 'communityFiles', 'copilot', 'repos', 'repoSample'];
@@ -123,7 +130,13 @@ export function normalizeAnswer(raw) {
   const obj = typeof raw === 'string' ? { answer: raw } : raw;
   const answer = String(obj.answer || '').toLowerCase();
   if (!ANSWERS.has(answer)) return null;
-  return { answer, notes: obj.notes || '' };
+  return {
+    answer,
+    notes: obj.notes || '',
+    ...(typeof obj.confirmationContext === 'string' && CONFIRMATION_CONTEXT.test(obj.confirmationContext)
+      ? { confirmationContext: obj.confirmationContext }
+      : {}),
+  };
 }
 
 export function maturityFor(score, rubric) {
@@ -156,6 +169,17 @@ function evidenceCoverage(evaluated, evidence) {
   };
 }
 
+function confirmationEvidence(control, evidence) {
+  const orgs = Object.entries(evidence.orgs || {}).sort(([a], [b]) => a.localeCompare(b));
+  if (control.id === 'PB-05') {
+    return orgs.map(([name, org]) => [name, org.repoSample?.ok
+      ? org.repoSample.data.map((repo) => [repo.name, repo.deployKeys ?? null])
+      : org.repoSample ?? null]);
+  }
+  const probe = CONFIRMATION_PROBES[control.id];
+  return probe ? orgs.map(([name, org]) => [name, org[probe] ?? null]) : evidence;
+}
+
 function evaluateControl(control, evidence, answers, rubric, checks) {
   const answer = normalizeAnswer(answers[control.id]);
   const fromAnswer = (source) => {
@@ -175,14 +199,27 @@ function evaluateControl(control, evidence, answers, rubric, checks) {
   } catch (err) {
     r = { status: 'unknown', finding: `Check failed: ${err.message}`, details: {} };
   }
+  const confirmationContext = control.confirmable
+    ? fingerprint({
+      status: r.status,
+      finding: r.finding,
+      details: r.details ?? {},
+      incident: evidence.meta?.incident ?? null,
+      evidence: confirmationEvidence(control, evidence),
+      question: control.question ?? null,
+    })
+    : null;
+  const confirmationMatches = control.confirmable && answer?.confirmationContext === confirmationContext;
   // Assessors can supply an answer for an automated control the token could not evaluate.
-  if (r.status === 'unknown' && answer) return { ...fromAnswer('manual-override'), details: r.details, automatedFinding: r.finding };
+  if (r.status === 'unknown' && answer && (!control.confirmable || confirmationMatches)) {
+    return { ...fromAnswer('manual-override'), details: r.details, automatedFinding: r.finding, ...(control.confirmable ? { confirmationContext } : {}) };
+  }
   // Confirmable controls flag items for human review; an assessor answer records the review outcome.
-  if (control.confirmable && answer && (r.status === 'partial' || r.status === 'fail')) {
-    return { ...fromAnswer('assessor-confirmed'), details: r.details, automatedFinding: r.finding, automatedStatus: r.status };
+  if (control.confirmable && answer && confirmationMatches && (r.status === 'partial' || r.status === 'fail')) {
+    return { ...fromAnswer('assessor-confirmed'), details: r.details, automatedFinding: r.finding, automatedStatus: r.status, confirmationContext };
   }
   const score = r.status in rubric.scoring.statusScores ? rubric.scoring.statusScores[r.status] : null;
-  return { status: r.status, score, finding: r.finding, details: r.details, source: 'automated' };
+  return { status: r.status, score, finding: r.finding, details: r.details, source: 'automated', ...(control.confirmable ? { confirmationContext } : {}) };
 }
 
 export function assess({ rubric, evidence, answers = {}, checks = builtInChecks, incident }) {

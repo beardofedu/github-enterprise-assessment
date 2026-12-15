@@ -528,7 +528,7 @@ try {
     await breach.getByRole("tab", { name: "Questionnaire" }).click();
     assert.match(await breach.locator('.q[data-id="PB-03"]').textContent(), /Automated finding: .*skip TLS verification/);
     assert.equal(await breach.locator('.q[data-id="PB-03"] input:checked').count(), 0, "flagged findings are not pre-answered");
-    assert.equal(await breach.locator('.q[data-id="PB-04"]').getByRole("radio", { name: "Yes" }).isChecked(), true);
+    assert.equal(await breach.locator('.q[data-id="PB-04"] input:checked').count(), 0, "saved confirmations without matching evidence context require review");
     const reflow = await breach.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1);
     assert.ok(reflow, `post-breach report must reflow at ${viewport.width}px`);
     await axe(breach, `Post-breach report ${colorScheme} ${viewport.width}px`);

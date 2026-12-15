@@ -555,7 +555,7 @@ function renderQuestionnaire() {
         : c.question || `${c.title}? (Automated check could not run: ${c.automatedFinding || c.finding})`;
       const questionId = `question-${esc(c.id)}`;
       const noteId = `notes-${esc(c.id)}`;
-      return `<article class="q" data-id="${esc(c.id)}"><p id="${questionId}" class="mb-2"><strong>${esc(c.id)}</strong> ${pill(c.status)} — ${esc(question)}</p>
+      return `<article class="q" data-id="${esc(c.id)}" data-confirmation-context="${esc(c.confirmationContext || '')}"><p id="${questionId}" class="mb-2"><strong>${esc(c.id)}</strong> ${pill(c.status)} — ${esc(question)}</p>
         <fieldset class="q-options"><legend class="sr-only">${esc(c.id)} assessment response</legend><div>${['yes','partial','no','na'].map((a) => `<label><input class="FormControl-radio" type="radio" name="a-${esc(c.id)}" value="${a}" aria-describedby="${questionId}" ${current === a ? 'checked' : ''} ${STATIC ? 'disabled' : ''}> ${a === 'na' ? 'Not applicable' : a[0].toUpperCase() + a.slice(1)}</label>`).join('')}</div></fieldset>
         <label for="${noteId}">Notes / evidence (optional)</label><textarea class="FormControl-input d-block mt-1" id="${noteId}" aria-describedby="${questionId}" ${STATIC ? 'disabled' : ''}>${esc(c.notes)}</textarea></article>`;
     }).join('');
@@ -568,7 +568,7 @@ function renderQuestionnaire() {
       const toast = document.getElementById('toast');
       const error = document.getElementById('save-error');
       try {
-        const res = await fetch('/api/answers', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: q.dataset.id, answer, notes: q.querySelector('textarea').value }) });
+        const res = await fetch('/api/answers', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: q.dataset.id, answer, notes: q.querySelector('textarea').value, confirmationContext: q.dataset.confirmationContext }) });
         if (!res.ok) throw new Error('Answer could not be saved.');
         data = await res.json();
         renderSummary(); renderImprovements(); renderControls(); renderGaps();
