@@ -68,6 +68,43 @@ To compare two saved JSON assessment reports, run `node bin/gh-waf-assess.js com
 
 For failing or partial controls with reliable APIs (GOV-05, GOV-06, GOV-07, GOV-08, SEC-01 to SEC-05, SEC-08, and SEC-09), **Download task** also includes a Bash script that uses `gh api` and is pre-filled with the affected organizations or repositories. The tool only generates the text; it never runs scripts or sends write requests. Scripts default to a dry run that prints current values, rollback values, and planned requests. `--apply` requires a separate short-lived token in `GH_TOKEN` (or `GH_ENTERPRISE_TOKEN` for GitHub Enterprise Server), and the script verifies each change. Ruleset and code security configuration scripts are templates that need organization-specific choices. Identity provider, two-factor authentication, IP allow list, and audit log streaming controls have written guidance only. See the [remediation scripts guide](https://beardofedu.github.io/github-enterprise-assessment/remediation-scripts.html) for the token permissions each setting needs.
 
+## Post-breach hardening review
+
+After an incident has been contained, use the post-breach profile to answer "how do we not get breached the same way again?" It reuses the same dashboard, questionnaire, reports, and `compare` command with a separate rubric, [`rubric/post-breach.json`](rubric/post-breach.json), organized as **Contain now**, **Harden next**, and **Detect and respond**.
+
+This is a hardening and residual-risk review, not a forensic investigation. Complete incident response and confirm attacker access has been removed before relying on the results.
+
+```sh
+node bin/gh-waf-assess.js serve --demo --profile post-breach   # fictional incident data
+node bin/gh-waf-assess.js rubric --profile post-breach         # controls and incident entry points
+node bin/gh-waf-assess.js run --profile post-breach --enterprise YOUR_ENTERPRISE_SLUG \
+  --incident-vectors leaked-credential,third-party-integration --incident-start 2026-10-06 --incident-end 2026-10-20
+```
+
+**Incident intake.** Interactive sessions prompt for anything not given as a flag:
+
+- `--incident-vectors`: the entry points involved. Use `leaked-credential`, `compromised-account`, `supply-chain`, `third-party-integration`, `insider`, or `data-exposure`. Leave them blank if the entry point is unknown. Controls mapped to the selected entry points are labeled incident-related, and their improvement priority is doubled.
+- `--incident-start` and `--incident-end` (`YYYY-MM-DD`, end inclusive and optional): the incident window. It bounds the audit log query and the rotation, credential, webhook, app installation, and deploy key checks. Without a start date, window-dependent checks are reported as not assessed or flag every item for review.
+
+The incident context is recorded in the evidence file. `serve` and `assess` use it automatically, and accept `--incident-vectors` to reprioritize without recollecting. Changing the window requires recollecting. `compare` warns when the incident context differs between reports.
+
+**Additional read-only evidence.** With `--profile post-breach`, collection also reads organization Actions secret names and update dates, SAML SSO credential authorizations, organization webhooks (destination host names and whether each URL uses HTTPS), GitHub App installations, deploy keys on sampled repositories, and high-risk organization audit log events in the incident window (counted by action). Secret values, key material, credential identifiers, and full webhook URLs are never stored. For full coverage, add the `read:audit_log`, `admin:org_hook`, and `admin:org` scopes; missing access becomes a coverage gap.
+
+**Confirming flagged findings.** Some checks flag items for human review rather than proving a problem: credentials authorized, webhooks or app installations changed, write-enabled deploy keys added, and high-risk audit events during the window. After you verify them, answer the matching question in the questionnaire. Confirmations are tied to the finding and evidence state reviewed; if either changes, the question must be answered again. The report keeps the automated finding next to your answer and records the source as `assessor-confirmed`.
+
+Audit evidence includes a digest of collected events so that event changes invalidate previous confirmations without storing raw event contents.
+Collection records GitHub Cloud's 180-day audit retention boundary. PB-06 remains unassessed when the requested window starts before that boundary, even if the API returns no events; review retained audit log streaming data instead. GitHub Enterprise Server retention is deployment-specific, so its temporal coverage remains unverified and requires assessor review. Evidence also records the high-risk audit actions it counted; PB-06 is unassessed when they differ from the selected rubric's `highRiskAuditActions` (for example, after the daily mappings workflow updates them, or with a custom rubric that omits the list), so recollect after the list changes.
+
+### Keeping post-breach mappings current
+
+The scheduled [Keep post-breach mappings current](.github/workflows/post-breach-mappings.md) [agentic workflow](https://github.github.com/gh-aw/) runs daily. It reviews the GitHub changelog, the GitHub security blog, and each rubric reference link. It updates the entry point mappings, guidance links, manual controls, and high-risk audit log actions (`highRiskAuditActions`), validates the rubric, and opens a draft pull request that cites its sources. Its pull requests can change only [`rubric/post-breach.json`](rubric/post-breach.json), so it never changes code, automated checks, or scoring. When a change needs a new automated check, it opens an issue instead. Run `npm test` before merging its pull requests. Setup:
+
+1. Install the [`gh aw` extension](https://github.github.com/gh-aw/setup/cli/) and run `gh aw secrets bootstrap` to configure the Copilot engine token.
+2. Enable **Settings > Actions > General > Allow GitHub Actions to create and approve pull requests**.
+3. After editing [`.github/workflows/post-breach-mappings.md`](.github/workflows/post-breach-mappings.md), run `gh aw compile post-breach-mappings` and commit the regenerated `.lock.yml` file.
+
+Start a run manually with `gh aw run post-breach-mappings`.
+
 ## Access and coverage
 
 ### Read-only safeguards
@@ -110,7 +147,7 @@ Select an automated finding to see its collected repository or organization resu
 
 Control coverage does not measure how many organizations or repositories were assessed. For controls with entity-level results, the dashboard and reports separately show assessed versus known applicable entities. Truncated or unavailable inventories make the true total unknown; sampled controls are identified explicitly. Failed organization discovery is flagged because it also limits repository scope. Manual answers and controls without an entity breakdown do not have an entity coverage percentage.
 
-To customize controls or scoring, copy `rubric/well-architected.json` and pass `--rubric path/to/rubric.json`. New automated controls also require a matching check implementation in `src/checks.js`.
+To customize controls or scoring, copy `rubric/well-architected.json` (or `rubric/post-breach.json`) and pass `--rubric path/to/rubric.json`. New automated controls also require a matching check implementation in `src/checks.js`.
 
 Use **Download task** on a finding or coverage gap to export a Markdown implementation task with known affected scope, evidence limitations, recommendation, rationale, references, and editable planning fields for owner, priority, effort, dependencies, and success criteria. Scope and roles must be confirmed by an assessor; the export may contain organization or repository names. The dashboard and collector are read-only and do not change GitHub settings; follow [`docs/implementation-guide.md`](docs/implementation-guide.md) and review the [daily official updates digest](docs/official-updates.md) before applying changes. A scheduled GitHub Actions workflow refreshes that digest from the GitHub Docs source repository, Changelog, and Blog each day.
 

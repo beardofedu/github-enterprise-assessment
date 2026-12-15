@@ -96,11 +96,12 @@ function readBody(req) {
   });
 }
 
-export function createServer({ rubric, evidence, answersPath, port }) {
+export function createServer({ rubric, evidence, answersPath, port, incident }) {
   const primerCss = readPrimerCss();
   let answers = loadAnswers(answersPath);
   const allowedHosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`]);
-  const current = () => assess({ rubric, evidence, answers });
+  const current = () => assess({ rubric, evidence, answers, incident });
+  current(); // Fail at startup, not on first request, when the rubric and incident context are incompatible.
   const send = (res, status, body, type) => {
     res.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
     res.end(body);
@@ -134,7 +135,8 @@ export function createServer({ rubric, evidence, answersPath, port }) {
         for (const [id, raw] of Object.entries(body)) {
           const control = rubric.controls.find((c) => c.id === id);
           const validShape = typeof raw === 'string' || (raw && typeof raw === 'object' && !Array.isArray(raw)
-            && typeof raw.answer === 'string' && (raw.notes === undefined || typeof raw.notes === 'string'));
+            && typeof raw.answer === 'string' && (raw.notes === undefined || typeof raw.notes === 'string')
+            && (raw.confirmationContext === undefined || typeof raw.confirmationContext === 'string'));
           const normalized = validShape ? normalizeAnswer(raw) : null;
           if (!control || !normalized || typeof normalized.notes !== 'string' || normalized.notes.length > 4000) {
             return send(res, 400, `Invalid control, answer, or notes for ${id}`, 'text/plain');
@@ -151,7 +153,11 @@ export function createServer({ rubric, evidence, answersPath, port }) {
         if (!String(req.headers['content-type']).startsWith('application/json')) return send(res, 415, 'Expected application/json', 'text/plain');
         const body = JSON.parse(await readBody(req));
         const control = rubric.controls.find((c) => c.id === body.id);
-        const normalized = normalizeAnswer({ answer: body.answer, notes: String(body.notes || '').slice(0, 4000) });
+        const normalized = normalizeAnswer({
+          answer: body.answer,
+          notes: String(body.notes || '').slice(0, 4000),
+          confirmationContext: body.confirmationContext,
+        });
         if (!control || !normalized) return send(res, 400, 'Invalid control id or answer', 'text/plain');
         answers = { ...answers, [control.id]: normalized };
         if (answersPath) saveAnswers(answersPath, answers);

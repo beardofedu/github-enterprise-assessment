@@ -1,0 +1,601 @@
+{
+  "id": "github-post-breach",
+  "version": "1.0.0",
+  "title": "GitHub Enterprise post-breach hardening review",
+  "source": "https://docs.github.com/en/code-security/getting-started/github-security-features",
+  "scoring": {
+    "statusScores": { "pass": 1, "partial": 0.5, "fail": 0 },
+    "answerScores": { "yes": 1, "partial": 0.5, "no": 0 },
+    "maturityLevels": [
+      { "min": 90, "level": 5, "name": "Resilient" },
+      { "min": 75, "level": 4, "name": "Hardened" },
+      { "min": 60, "level": 3, "name": "Contained" },
+      { "min": 40, "level": 2, "name": "Exposed" },
+      { "min": 0, "level": 1, "name": "Critical" }
+    ]
+  },
+  "incidentPriorityMultiplier": 2,
+  "highRiskAuditActions": [
+    "org.add_member",
+    "org.update_member",
+    "org.invite_member",
+    "org.disable_two_factor_requirement",
+    "org.update_actions_secret",
+    "org_credential_authorization.grant",
+    "repo.add_member",
+    "repo.access",
+    "repo.transfer",
+    "repo.destroy",
+    "team.add_member",
+    "team.add_repository",
+    "hook.create",
+    "hook.config_changed",
+    "integration_installation.create",
+    "integration_installation.repositories_added",
+    "oauth_application.create",
+    "personal_access_token.access_granted",
+    "public_key.create",
+    "protected_branch.destroy",
+    "protected_branch.policy_override",
+    "repository_ruleset.destroy",
+    "repository_ruleset.update",
+    "secret_scanning_push_protection.bypass",
+    "business.add_admin"
+  ],
+  "pillars": [
+    {
+      "id": "contain",
+      "name": "Contain now",
+      "summary": "Remove any remaining attacker access: rotate exposed credentials, review integrations and persistence added during the incident window, and confirm code integrity.",
+      "url": "https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/token-expiration-and-revocation"
+    },
+    {
+      "id": "harden",
+      "name": "Harden next",
+      "summary": "Close the gaps that allowed the breach: identity, least privilege, branch protection, secret prevention, and GitHub Actions supply chain controls.",
+      "url": "https://docs.github.com/en/actions/security-for-github-actions/security-guides/security-hardening-for-github-actions"
+    },
+    {
+      "id": "detect",
+      "name": "Detect and respond",
+      "summary": "Make the next incident visible quickly and recoverable: audit log streaming, alerting, rehearsed runbooks, and a completed post-incident review.",
+      "url": "https://docs.github.com/en/organizations/keeping-your-organization-secure/managing-security-settings-for-your-organization/reviewing-the-audit-log-for-your-organization"
+    }
+  ],
+  "incidentVectors": [
+    {
+      "id": "leaked-credential",
+      "name": "Leaked or stolen credential",
+      "description": "A personal access token, SSH or deploy key, GitHub App or OAuth secret, or a secret stored in GitHub was exposed or stolen.",
+      "controls": ["PB-01", "PB-02", "PB-05", "PB-06", "PB-10", "PB-13", "PB-20", "SEC-01", "SEC-02", "SEC-07", "PB-32"],
+      "references": ["https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/token-expiration-and-revocation"]
+    },
+    {
+      "id": "compromised-account",
+      "name": "Compromised user or administrator account",
+      "description": "An attacker signed in as a member or owner, for example through phishing, session theft, or a reused password.",
+      "controls": ["GOV-01", "GOV-02", "GOV-04", "GOV-10", "PB-02", "PB-06", "PB-11", "PB-30"],
+      "references": ["https://docs.github.com/en/authentication/securing-your-account-with-two-factor-authentication-2fa"]
+    },
+    {
+      "id": "supply-chain",
+      "name": "Compromised action, dependency, or CI/CD pipeline",
+      "description": "A third-party action, dependency, workflow, or self-hosted runner was used to run attacker code or exfiltrate secrets.",
+      "controls": ["PB-07", "SEC-08", "SEC-09", "ARC-01", "PB-01", "PB-12", "PB-21", "GOV-07"],
+      "references": ["https://docs.github.com/en/actions/security-for-github-actions/security-guides/security-hardening-for-github-actions"]
+    },
+    {
+      "id": "third-party-integration",
+      "name": "Malicious or over-privileged integration",
+      "description": "A GitHub App, OAuth app, or webhook was installed, modified, or abused to access or exfiltrate data.",
+      "controls": ["PB-03", "PB-04", "PB-06", "PB-10", "PB-22"],
+      "references": ["https://docs.github.com/en/apps/using-github-apps/reviewing-and-modifying-installed-github-apps"]
+    },
+    {
+      "id": "insider",
+      "name": "Insider misuse or excessive permissions",
+      "description": "A current or former member, collaborator, or contractor used legitimate but excessive access.",
+      "controls": ["GOV-05", "GOV-07", "GOV-10", "PB-06", "PB-11", "PB-13", "PB-30"],
+      "references": ["https://docs.github.com/en/organizations/managing-user-access-to-your-organizations-repositories/managing-repository-roles/setting-base-permissions-for-an-organization"]
+    },
+    {
+      "id": "data-exposure",
+      "name": "Source code or secret exposure",
+      "description": "Private code or secrets became visible, for example through a repository made public, a leaked clone, or a secret committed to a repository.",
+      "controls": ["SEC-01", "SEC-02", "SEC-07", "GOV-06", "PB-06", "PB-10", "PB-13"],
+      "references": ["https://docs.github.com/en/code-security/secret-scanning/working-with-secret-scanning-and-push-protection"]
+    }
+  ],
+  "controls": [
+    {
+      "id": "PB-01",
+      "pillar": "contain",
+      "area": "Credential rotation",
+      "title": "Organization Actions secrets were rotated after the incident started",
+      "type": "automated",
+      "weight": 3,
+      "description": "Secrets that existed during the incident window may have been read by attacker-controlled workflows or accounts. A secret updated before the incident start date has not been rotated since.",
+      "remediation": "Rotate every organization Actions secret updated before the incident start date at its source system (cloud provider, registry, API vendor), then update the GitHub secret. Also review repository and environment secrets, which this check does not cover.",
+      "benefits": "Rotation invalidates any secret values an attacker copied, so stolen credentials stop working.",
+      "considerations": "Only organization-level secrets are checked, and only the update date is visible. Rotation at the source must be confirmed separately. Prefer OpenID Connect to remove long-lived cloud secrets entirely.",
+      "references": [
+        "https://docs.github.com/en/actions/security-for-github-actions/security-guides/using-secrets-in-github-actions"
+      ]
+    },
+    {
+      "id": "PB-02",
+      "pillar": "contain",
+      "area": "Credential review",
+      "title": "Credentials authorized for SAML SSO during the incident window were reviewed",
+      "type": "automated",
+      "confirmable": true,
+      "weight": 3,
+      "question": "Have all personal access tokens and SSH keys authorized for SAML SSO during the incident window been confirmed as legitimate, or revoked?",
+      "description": "Attackers holding a stolen session or token often authorize new credentials for SSO to keep access after the original credential is revoked.",
+      "remediation": "Review the listed credential authorizations with each owner. Revoke any credential that cannot be confirmed as legitimate from the organization's SAML access page or the credential authorizations API.",
+      "benefits": "Removes persistence that survives password resets and session revocation.",
+      "considerations": "Available only for organizations that use SAML SSO with personal accounts. Enterprise Managed Users and non-SAML organizations report this control as not assessed. Credential values are never collected.",
+      "references": [
+        "https://docs.github.com/en/organizations/granting-access-to-your-organization-with-saml-single-sign-on/viewing-and-managing-a-members-saml-access-to-your-organization"
+      ]
+    },
+    {
+      "id": "PB-03",
+      "pillar": "contain",
+      "area": "Persistence",
+      "title": "Organization webhooks are verified and use TLS certificate validation",
+      "type": "automated",
+      "confirmable": true,
+      "weight": 3,
+      "question": "Have all remaining organization webhooks been verified to use TLS certificate validation, and have all webhooks created or changed during the incident window been confirmed as legitimate or removed?",
+      "description": "A webhook can silently send repository, member, and workflow events to an attacker-controlled endpoint.",
+      "remediation": "Confirm the owner and destination of each webhook created or updated during the incident window and delete any you cannot verify. Enable SSL verification on every webhook and rotate webhook secrets.",
+      "benefits": "Stops ongoing data exfiltration through event delivery and prevents interception of webhook payloads.",
+      "considerations": "Only organization-level webhooks are checked. Only destination host names and whether the URL uses HTTPS are recorded, never full URLs, which can contain secrets. Repository webhooks need a separate review.",
+      "references": [
+        "https://docs.github.com/en/webhooks/using-webhooks/best-practices-for-using-webhooks"
+      ]
+    },
+    {
+      "id": "PB-04",
+      "pillar": "contain",
+      "area": "Persistence",
+      "title": "GitHub App installations changed during the incident window were reviewed",
+      "type": "automated",
+      "confirmable": true,
+      "weight": 3,
+      "question": "Have all GitHub App installations created or changed during the incident window been confirmed as legitimate, or uninstalled?",
+      "description": "Installing or widening a GitHub App gives durable, token-independent access to repositories and organization data.",
+      "remediation": "Confirm each listed installation with its requester. Uninstall unverified apps, reduce repository access to selected repositories, and rotate the app's private keys and client secrets if the app is internally owned.",
+      "benefits": "Removes integration-based persistence that survives user credential resets.",
+      "considerations": "An update timestamp can reflect a legitimate permission upgrade. Confirm with the app owner before uninstalling business-critical integrations.",
+      "references": [
+        "https://docs.github.com/en/apps/using-github-apps/reviewing-and-modifying-installed-github-apps"
+      ]
+    },
+    {
+      "id": "PB-05",
+      "pillar": "contain",
+      "area": "Persistence",
+      "title": "No unverified write-enabled deploy keys were added during the incident window",
+      "type": "automated",
+      "confirmable": true,
+      "weight": 2,
+      "question": "Have all write-enabled deploy keys added to repositories during the incident window been confirmed as legitimate, or removed?",
+      "description": "A write-enabled deploy key lets anyone holding the private key push code without a user account.",
+      "remediation": "Remove write-enabled deploy keys that were added during the incident window and cannot be verified. Prefer read-only keys or GitHub Apps for automation.",
+      "benefits": "Closes a push path that is invisible to user-based access reviews.",
+      "considerations": "Only sampled repositories are inspected. Without an incident start date, every write-enabled deploy key is flagged for review.",
+      "references": [
+        "https://docs.github.com/en/authentication/connecting-to-github-with-ssh/managing-deploy-keys"
+      ]
+    },
+    {
+      "id": "PB-06",
+      "pillar": "contain",
+      "area": "Investigation",
+      "title": "High-risk audit log events during the incident window were reviewed",
+      "type": "automated",
+      "confirmable": true,
+      "weight": 3,
+      "question": "Have all high-risk audit log events during the incident window (membership and role changes, new credentials, webhooks, app installations, ruleset and visibility changes, push protection bypasses) been confirmed as authorized?",
+      "description": "The organization audit log records the membership, credential, integration, and policy changes an attacker typically makes to keep access or widen impact.",
+      "remediation": "Review each high-risk event with the actor or their manager. Reverse unauthorized changes, and use the findings to update the incident timeline and scope.",
+      "benefits": "Finds persistence and policy tampering that point-in-time configuration checks cannot see.",
+      "considerations": "The audit log query is limited to the incident window and to the first 1,000 events per organization. GitHub Cloud retains 180 days of web events; windows starting before that retention boundary remain unassessed and require retained audit log streaming data. Server retention is deployment-specific and must be verified separately. Git events (clones and pushes) are not included; use audit log streaming or the enterprise audit log for full coverage.",
+      "references": [
+        "https://docs.github.com/en/organizations/keeping-your-organization-secure/managing-security-settings-for-your-organization/reviewing-the-audit-log-for-your-organization"
+      ]
+    },
+    {
+      "id": "SEC-07",
+      "pillar": "contain",
+      "area": "Credential rotation",
+      "title": "Open secret scanning alerts are remediated",
+      "type": "automated",
+      "weight": 3,
+      "description": "Every open secret scanning alert is a credential that may already be in an attacker's hands.",
+      "remediation": "Revoke and rotate each exposed secret at its provider, then close the alert as revoked. Prioritize alerts on repositories in scope of the incident.",
+      "benefits": "Ensures known exposed credentials cannot be reused after the incident.",
+      "considerations": "Closing an alert without rotating the credential leaves the exposure in place.",
+      "references": [
+        "https://docs.github.com/en/code-security/secret-scanning/managing-alerts-from-secret-scanning/resolving-alerts"
+      ]
+    },
+    {
+      "id": "PB-10",
+      "pillar": "contain",
+      "area": "Credential rotation",
+      "title": "Exposed or suspected credentials were revoked and rotated",
+      "type": "manual",
+      "weight": 3,
+      "question": "Have all credentials known or suspected to be exposed (personal access tokens, SSH keys, GitHub App private keys and client secrets, OAuth app secrets, and cloud or registry credentials stored in GitHub) been revoked and replaced?",
+      "remediation": "Build an inventory of credentials reachable from the compromised identity or system, revoke each one, and issue replacements with the shortest practical lifetime and narrowest scope.",
+      "benefits": "Prevents an attacker from returning with credentials copied during the incident.",
+      "considerations": "Revoking shared automation credentials can break builds and integrations. Coordinate with owners and rotate in a planned order.",
+      "references": [
+        "https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/token-expiration-and-revocation"
+      ]
+    },
+    {
+      "id": "PB-11",
+      "pillar": "contain",
+      "area": "Identity",
+      "title": "Affected accounts were secured and unauthorized access removed",
+      "type": "manual",
+      "weight": 3,
+      "question": "For each affected account, were sessions revoked, passwords reset, two-factor authentication re-enrolled, and any unauthorized members, outside collaborators, or role changes removed?",
+      "remediation": "Revoke web and SSO sessions, reset passwords, re-register two-factor methods, and reconcile organization members, outside collaborators, team memberships, and owner roles against an approved list.",
+      "benefits": "Ends active attacker sessions and removes accounts or roles added for persistence.",
+      "considerations": "Enterprise Managed Users and SAML deployments may need the identity provider to revoke sessions. Document each removal for the incident record.",
+      "references": [
+        "https://docs.github.com/en/organizations/managing-membership-in-your-organization/removing-a-member-from-your-organization"
+      ]
+    },
+    {
+      "id": "PB-12",
+      "pillar": "contain",
+      "area": "Integrity",
+      "title": "Unauthorized code and artifacts were identified and removed",
+      "type": "manual",
+      "weight": 3,
+      "question": "Have commits, branches, tags, releases, packages, and workflow changes made during the incident window been reviewed, and any unauthorized changes reverted and rebuilt from trusted sources?",
+      "remediation": "Diff protected branches and workflow files against a known-good point, review releases and published packages from the incident window, and rebuild and re-sign affected artifacts.",
+      "benefits": "Prevents backdoored code or artifacts from reaching production or customers.",
+      "considerations": "Force pushes and deleted branches may require audit log or backup data to reconstruct. Artifact attestations make future verification faster.",
+      "references": [
+        "https://docs.github.com/en/actions/security-for-github-actions/using-artifact-attestations/using-artifact-attestations-to-establish-provenance-for-builds"
+      ]
+    },
+    {
+      "id": "PB-13",
+      "pillar": "contain",
+      "area": "Investigation",
+      "title": "The scope of data exposure was determined",
+      "type": "manual",
+      "weight": 2,
+      "question": "Has the team determined which repositories, secrets, and data the attacker could read or clone, and rotated secrets found in that code?",
+      "remediation": "Use audit log Git events, clone traffic, and access lists to bound exposure. Run secret scanning on exposed repositories and rotate any secret found in their history.",
+      "benefits": "Focuses rotation and notification work on what was actually exposed and supports disclosure obligations.",
+      "considerations": "Git events require audit log streaming or enterprise audit log access and may have limited retention.",
+      "references": [
+        "https://docs.github.com/en/enterprise-cloud@latest/admin/monitoring-activity-in-your-enterprise/reviewing-audit-logs-for-your-enterprise/streaming-the-audit-log-for-your-enterprise"
+      ]
+    },
+    {
+      "id": "GOV-01",
+      "pillar": "harden",
+      "area": "Identity",
+      "title": "Enterprise identity provider (SAML/OIDC) is configured",
+      "type": "automated",
+      "weight": 3,
+      "description": "Central identity ties GitHub access to corporate identity controls such as conditional access, device checks, and fast deprovisioning.",
+      "remediation": "Configure SAML SSO at the enterprise level, or adopt Enterprise Managed Users with OIDC, and pair it with SCIM provisioning.",
+      "benefits": "Compromised accounts can be disabled in one place, and identity provider controls apply to GitHub.",
+      "considerations": "Plan the rollout carefully to avoid lockouts. Enterprise Managed Users requires a new enterprise.",
+      "references": [
+        "https://docs.github.com/en/enterprise-cloud@latest/admin/managing-iam/understanding-iam-for-enterprises/about-saml-for-enterprise-iam"
+      ]
+    },
+    {
+      "id": "GOV-02",
+      "pillar": "harden",
+      "area": "Identity",
+      "title": "Two-factor authentication is required",
+      "type": "automated",
+      "weight": 3,
+      "description": "Two-factor authentication blocks most password reuse and phishing attacks against GitHub accounts.",
+      "remediation": "Require two-factor authentication for every organization, and prefer phishing-resistant methods such as passkeys and security keys.",
+      "benefits": "Stolen passwords alone can no longer be used to sign in.",
+      "considerations": "Members without two-factor authentication are removed when the requirement is enabled. Communicate first.",
+      "references": [
+        "https://docs.github.com/en/organizations/keeping-your-organization-secure/managing-two-factor-authentication-for-your-organization/requiring-two-factor-authentication-in-your-organization"
+      ]
+    },
+    {
+      "id": "GOV-04",
+      "pillar": "harden",
+      "area": "Identity",
+      "title": "IP allow list is enabled",
+      "type": "automated",
+      "weight": 2,
+      "description": "An IP allow list limits where stolen sessions and tokens can be used.",
+      "remediation": "Enable the enterprise IP allow list, or use your identity provider's conditional access policy, and include required integration and runner addresses.",
+      "benefits": "Stolen credentials stop working from attacker infrastructure.",
+      "considerations": "Remote work and cloud integrations need careful address management to avoid outages.",
+      "references": [
+        "https://docs.github.com/en/enterprise-cloud@latest/admin/configuring-settings/hardening-security-for-your-enterprise/restricting-network-traffic-to-your-enterprise-with-an-ip-allow-list"
+      ]
+    },
+    {
+      "id": "GOV-05",
+      "pillar": "harden",
+      "area": "Least privilege",
+      "title": "Base repository permission follows least privilege",
+      "type": "automated",
+      "weight": 3,
+      "description": "A broad base permission gives every member, including a compromised one, write or admin access to every repository.",
+      "remediation": "Set the organization base permission to read or none and grant write access through teams.",
+      "benefits": "Limits the blast radius of any single compromised account.",
+      "considerations": "Map team access before reducing base permissions to avoid blocking work.",
+      "references": [
+        "https://docs.github.com/en/organizations/managing-user-access-to-your-organizations-repositories/managing-repository-roles/setting-base-permissions-for-an-organization"
+      ]
+    },
+    {
+      "id": "GOV-06",
+      "pillar": "harden",
+      "area": "Least privilege",
+      "title": "Members cannot create public repositories",
+      "type": "automated",
+      "weight": 2,
+      "description": "Unrestricted public repository creation is a common path for accidental or deliberate code exposure.",
+      "remediation": "Restrict public repository creation to organization owners and provide a reviewed process for open-source releases.",
+      "benefits": "Prevents private code and secrets from being published without review.",
+      "considerations": "Open-source teams need a documented approval route.",
+      "references": [
+        "https://docs.github.com/en/organizations/managing-organization-settings/restricting-repository-creation-in-your-organization"
+      ]
+    },
+    {
+      "id": "GOV-07",
+      "pillar": "harden",
+      "area": "Integrity",
+      "title": "Organization rulesets protect default branches",
+      "type": "automated",
+      "weight": 3,
+      "description": "Rulesets requiring pull requests stop a single compromised account from pushing directly to default branches.",
+      "remediation": "Create an active organization ruleset that requires pull requests and approvals on default branches, and minimize bypass actors.",
+      "benefits": "Unauthorized code needs a second person to reach a default branch.",
+      "considerations": "Review bypass lists, which attackers target to circumvent rules.",
+      "references": [
+        "https://docs.github.com/en/organizations/managing-organization-settings/managing-rulesets-for-repositories-in-your-organization"
+      ]
+    },
+    {
+      "id": "GOV-10",
+      "pillar": "harden",
+      "area": "Least privilege",
+      "title": "Organization owner count is limited",
+      "type": "automated",
+      "weight": 3,
+      "description": "Each organization owner can change every security setting. Owner accounts are prime attacker targets.",
+      "remediation": "Reduce owners to a small, named group and use custom organization roles or security manager for delegated tasks.",
+      "benefits": "Fewer high-value accounts to protect and monitor.",
+      "considerations": "Keep at least two owners for continuity, and protect them with phishing-resistant two-factor authentication.",
+      "references": [
+        "https://docs.github.com/en/organizations/managing-peoples-access-to-your-organization-with-roles/roles-in-an-organization"
+      ]
+    },
+    {
+      "id": "SEC-01",
+      "pillar": "harden",
+      "area": "Secret prevention",
+      "title": "Secret scanning is enabled across repositories",
+      "type": "automated",
+      "weight": 3,
+      "description": "Secret scanning finds credentials committed to repositories before attackers do.",
+      "remediation": "Enable secret scanning for all repositories through a code security configuration.",
+      "benefits": "Exposed credentials are detected and can be rotated quickly.",
+      "considerations": "Private repositories require GitHub Secret Protection.",
+      "references": [
+        "https://docs.github.com/en/code-security/secret-scanning/introduction/about-secret-scanning"
+      ]
+    },
+    {
+      "id": "SEC-02",
+      "pillar": "harden",
+      "area": "Secret prevention",
+      "title": "Secret scanning push protection is enabled",
+      "type": "automated",
+      "weight": 3,
+      "description": "Push protection blocks supported secrets before they reach a repository.",
+      "remediation": "Enable push protection for all repositories and review bypass requests.",
+      "benefits": "Prevents new secret exposures rather than detecting them after the fact.",
+      "considerations": "Developers need guidance on handling blocked pushes and bypass reasons.",
+      "references": [
+        "https://docs.github.com/en/code-security/secret-scanning/introduction/about-push-protection"
+      ]
+    },
+    {
+      "id": "SEC-08",
+      "pillar": "harden",
+      "area": "Supply chain",
+      "title": "GitHub Actions usage is restricted to approved actions",
+      "type": "automated",
+      "weight": 3,
+      "description": "Allowing any action lets a compromised third-party action run in your workflows with access to secrets.",
+      "remediation": "Allow only GitHub-authored, verified, or explicitly approved actions in each organization.",
+      "benefits": "Reduces exposure to malicious or hijacked actions.",
+      "considerations": "Build an allow list from current workflow usage first to avoid breaking pipelines.",
+      "references": [
+        "https://docs.github.com/en/organizations/managing-organization-settings/disabling-or-limiting-github-actions-for-your-organization"
+      ]
+    },
+    {
+      "id": "PB-07",
+      "pillar": "harden",
+      "area": "Supply chain",
+      "title": "Actions must be pinned to a full-length commit SHA",
+      "type": "automated",
+      "weight": 2,
+      "description": "Tags and branches of an action can be moved to malicious code. Requiring full commit SHAs prevents silent substitution.",
+      "remediation": "Enable the organization policy that requires actions to be pinned to a full-length commit SHA, and use Dependabot to keep pinned versions current.",
+      "benefits": "A compromised action repository cannot change the code your workflows run without a reviewed update.",
+      "considerations": "Existing workflows that reference tags fail until updated. Roll out with Dependabot version updates for actions.",
+      "references": [
+        "https://docs.github.com/en/actions/security-for-github-actions/security-guides/security-hardening-for-github-actions#using-third-party-actions"
+      ]
+    },
+    {
+      "id": "SEC-09",
+      "pillar": "harden",
+      "area": "Supply chain",
+      "title": "Default GITHUB_TOKEN permissions are read-only",
+      "type": "automated",
+      "weight": 3,
+      "description": "A write-by-default GITHUB_TOKEN lets any compromised workflow step modify code and releases.",
+      "remediation": "Set default workflow permissions to read-only and grant write scopes per job. Prevent Actions from approving pull requests.",
+      "benefits": "Limits what a compromised workflow can change.",
+      "considerations": "Workflows that write must declare permissions explicitly.",
+      "references": [
+        "https://docs.github.com/en/actions/security-for-github-actions/security-guides/automatic-token-authentication"
+      ]
+    },
+    {
+      "id": "ARC-01",
+      "pillar": "harden",
+      "area": "Supply chain",
+      "title": "Self-hosted runners are isolated with runner groups",
+      "type": "automated",
+      "weight": 2,
+      "description": "Shared or public-facing self-hosted runners let a compromised workflow reach other repositories' jobs and internal networks.",
+      "remediation": "Scope runner groups to selected repositories, never allow public repositories, and prefer ephemeral runners.",
+      "benefits": "Prevents lateral movement through persistent runners.",
+      "considerations": "Rebuild runners that may have been exposed during the incident rather than reusing them.",
+      "references": [
+        "https://docs.github.com/en/actions/hosting-your-own-runners/managing-self-hosted-runners/managing-access-to-self-hosted-runners-using-groups"
+      ]
+    },
+    {
+      "id": "PB-20",
+      "pillar": "harden",
+      "area": "Credential policy",
+      "title": "Personal access token policy restricts long-lived and classic tokens",
+      "type": "manual",
+      "weight": 3,
+      "question": "Do organization policies restrict or block personal access tokens (classic), require approval for fine-grained tokens, and enforce a maximum token lifetime?",
+      "remediation": "Set organization and enterprise personal access token policies to block or restrict classic tokens, require approval for fine-grained tokens, and set a maximum lifetime.",
+      "benefits": "Future leaked tokens are narrower, shorter-lived, and visible to administrators.",
+      "considerations": "Inventory automation that uses classic tokens and migrate it to GitHub Apps before blocking.",
+      "references": [
+        "https://docs.github.com/en/organizations/managing-programmatic-access-to-your-organization/setting-a-personal-access-token-policy-for-your-organization"
+      ]
+    },
+    {
+      "id": "PB-21",
+      "pillar": "harden",
+      "area": "Supply chain",
+      "title": "Workflows avoid risky triggers and long-lived cloud secrets",
+      "type": "manual",
+      "weight": 2,
+      "question": "Have workflows been reviewed for pull_request_target and workflow_run misuse and script injection from untrusted input, and do deployments use OpenID Connect instead of long-lived cloud secrets?",
+      "remediation": "Audit workflows for privileged triggers that check out untrusted code and for untrusted expressions in run steps. Replace stored cloud credentials with OpenID Connect trust policies scoped to repository and environment.",
+      "benefits": "Removes the most common paths for stealing secrets through workflows.",
+      "considerations": "Code scanning for workflows can find many injection issues automatically.",
+      "references": [
+        "https://docs.github.com/en/actions/security-for-github-actions/security-hardening-your-deployments/about-security-hardening-with-openid-connect"
+      ]
+    },
+    {
+      "id": "PB-22",
+      "pillar": "harden",
+      "area": "Integrations",
+      "title": "Third-party application access is restricted",
+      "type": "manual",
+      "weight": 2,
+      "question": "Are OAuth app access restrictions enabled, GitHub App installation requests reviewed, and integrations limited to selected repositories with least-privilege permissions?",
+      "remediation": "Enable OAuth app access restrictions, require owner approval for GitHub App installations, and review existing integrations on a schedule.",
+      "benefits": "Prevents attackers from using new or over-privileged integrations for persistence.",
+      "considerations": "Users may need a clear request process for integrations they rely on.",
+      "references": [
+        "https://docs.github.com/en/organizations/managing-oauth-access-to-your-organizations-data/about-oauth-app-access-restrictions"
+      ]
+    },
+    {
+      "id": "GOV-03",
+      "pillar": "detect",
+      "area": "Monitoring",
+      "title": "Audit log streaming is configured",
+      "type": "automated",
+      "weight": 3,
+      "description": "Streaming keeps a tamper-resistant copy of audit and Git events in your SIEM beyond GitHub's retention period.",
+      "remediation": "Stream the enterprise audit log to your SIEM or storage, including Git events.",
+      "benefits": "Enables fast investigation and alerting for the next incident.",
+      "considerations": "Streaming has storage and ingestion costs. Retain at least the period your incident response process needs.",
+      "references": [
+        "https://docs.github.com/en/enterprise-cloud@latest/admin/monitoring-activity-in-your-enterprise/reviewing-audit-logs-for-your-enterprise/streaming-the-audit-log-for-your-enterprise"
+      ]
+    },
+    {
+      "id": "PB-30",
+      "pillar": "detect",
+      "area": "Monitoring",
+      "title": "Alerts fire on high-risk GitHub events",
+      "type": "manual",
+      "weight": 3,
+      "question": "Do security operations receive alerts for owner and role changes, new webhooks and app installations, ruleset or branch protection changes, push protection bypasses, and unusual cloning or token activity?",
+      "remediation": "Create SIEM detections on streamed audit log events for the high-risk actions identified during this incident, and route them to an on-call team.",
+      "benefits": "Shortens the time between attacker activity and response.",
+      "considerations": "Tune detections to avoid alert fatigue; start with owner, credential, and integration changes.",
+      "references": [
+        "https://docs.github.com/en/organizations/keeping-your-organization-secure/managing-security-settings-for-your-organization/reviewing-the-audit-log-for-your-organization"
+      ]
+    },
+    {
+      "id": "PB-33",
+      "pillar": "detect",
+      "area": "Response",
+      "title": "Incident response covers GitHub access and policy violations",
+      "type": "manual",
+      "weight": 2,
+      "question": "Has the incident response runbook been updated with GitHub-specific steps learned from this incident (credential revocation, audit log investigation, integration review, communications)?",
+      "remediation": "Update the runbook with the steps used in this incident and test it with a tabletop exercise.",
+      "benefits": "The next response is faster and more consistent.",
+      "considerations": "Fold GitHub scenarios into the existing incident process rather than creating a separate program.",
+      "references": [
+        "https://docs.github.com/en/code-security/getting-started/github-security-features"
+      ]
+    },
+    {
+      "id": "PB-31",
+      "pillar": "detect",
+      "area": "Response",
+      "title": "A post-incident review was completed with tracked actions",
+      "type": "manual",
+      "weight": 2,
+      "question": "Has a blameless post-incident review documented the timeline, root cause, and contributing factors, with each follow-up action assigned an owner and due date?",
+      "remediation": "Hold a post-incident review, record findings, and track each action, including the gaps in this assessment, to completion.",
+      "benefits": "Turns the incident into lasting improvements rather than one-time fixes.",
+      "considerations": "Keep the review blameless so people share complete information.",
+      "references": [
+        "https://docs.github.com/en/code-security/getting-started/github-security-features"
+      ]
+    },
+    {
+      "id": "PB-32",
+      "pillar": "detect",
+      "area": "Response",
+      "title": "Credential rotation and break-glass procedures are rehearsed",
+      "type": "manual",
+      "weight": 2,
+      "question": "Are procedures for emergency rotation of tokens, keys, and secrets documented and rehearsed, and do break-glass owner accounts exist with protected credentials?",
+      "remediation": "Document a rotation playbook for each credential type, rehearse it at least annually, and maintain monitored break-glass accounts with hardware security keys.",
+      "benefits": "Large-scale rotation can happen within hours instead of days.",
+      "considerations": "Break-glass accounts must be monitored closely because they are high-value targets.",
+      "references": [
+        "https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/token-expiration-and-revocation"
+      ]
+    }
+  ]
+}

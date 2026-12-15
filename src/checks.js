@@ -57,6 +57,37 @@ export function perOrg(evidence, key, fn, label, labels = {}) {
   return result(status, finding, { ...details, score: avg });
 }
 
+function inventory(data) {
+  return Array.isArray(data) ? { items: data, truncated: false } : { items: data?.items || [], truncated: Boolean(data?.truncated) };
+}
+
+function postBreachPerOrg(evidence, key, fn, label, labels = {}) {
+  const evaluated = perOrg(evidence, key, fn, label, labels);
+  const truncated = Object.entries(evidence.orgs || {})
+    .filter(([, org]) => org[key]?.ok && inventory(org[key].data).truncated)
+    .map(([name]) => name);
+  const retentionLimited = Object.entries(evidence.orgs || {})
+    .filter(([, org]) => org[key]?.ok && org[key].data?.temporalCoverage && org[key].data.temporalCoverage.complete !== true)
+    .map(([name]) => name);
+  if (!truncated.length && !retentionLimited.length) return evaluated;
+  const breakdown = evaluated.details.breakdown;
+  const retentionNote = 'Audit log retention coverage is incomplete or unverified for the requested incident window; review retained audit log streaming data.';
+  const items = breakdown.items.map((item) => {
+    const limitations = [
+      truncated.includes(item.name) ? 'Inventory truncated; not all items could be reviewed.' : '',
+      retentionLimited.includes(item.name) ? retentionNote : '',
+    ].filter(Boolean);
+    return limitations.length ? { ...item, status: 'unknown', note: [item.note, ...limitations].filter(Boolean).join(' ') } : item;
+  });
+  const limitations = [
+    truncated.length ? `The ${label} inventory was truncated for ${listSome(truncated)}; not all items could be reviewed.` : '',
+    retentionLimited.length ? `${retentionNote} Affected organizations: ${listSome(retentionLimited)}.` : '',
+  ].filter(Boolean).join(' ');
+  return result('unknown', `${evaluated.finding} ${limitations}`, {
+    ...evaluated.details, breakdown: { ...breakdown, items, truncated: Boolean(truncated.length) },
+  });
+}
+
 function activeRepos(evidence) {
   const repos = [];
   const unavailable = [];
@@ -107,7 +138,7 @@ function repoCoverage(evidence, predicate, { label, pass = 0.9, partial = 0.5, r
   return result(coverage(ratio, { pass, partial }), finding, { ...details, matching, total: scoped.length, ratio });
 }
 
-function sampleCoverage(evidence, field, predicate, { label, pass, partial }) {
+function sampleCoverage(evidence, field, predicate, { label, pass, partial, incompleteBlocksPass = false }) {
   const { repos, unavailable, truncated } = activeRepos(evidence);
   const sampled = sampledRepos(evidence);
   const key = (repo) => `${repo.org}/${repo.name}`;
@@ -122,12 +153,18 @@ function sampleCoverage(evidence, field, predicate, { label, pass, partial }) {
       return { name, status: 'unknown', note };
     }
     if (!sample[field]?.ok) return { name, status: 'unknown', note: sample[field]?.error || 'Check was not collected.' };
-    return { name, status: predicate(sample[field].data) ? 'pass' : 'fail' };
+    const matches = predicate(sample[field].data);
+    if (matches == null) return { name, status: 'unknown', note: 'Inventory was truncated; not all items could be reviewed.' };
+    return { name, status: matches ? 'pass' : 'fail' };
   });
   const details = { breakdown: { kind: 'repository', items, unavailable, truncated, sampled: true } };
-  const assessed = sampled.filter((r) => r[field]?.ok);
+  const sampledItems = items.filter((item) => samples.has(item.name));
+  const assessed = sampledItems.filter((item) => item.status !== 'unknown');
   if (!assessed.length) return result('unknown', `Could not evaluate ${label}: no repository sample was collected.`, details);
-  const matching = assessed.filter((r) => predicate(r[field].data)).length;
+  if (incompleteBlocksPass && sampledItems.some((item) => item.status === 'unknown')) {
+    return result('unknown', `Could not evaluate ${label}: one or more sampled repository inventories are incomplete.`, details);
+  }
+  const matching = assessed.filter((item) => item.status === 'pass').length;
   const ratio = matching / assessed.length;
   return result(coverage(ratio, { pass, partial }), `${matching} of ${assessed.length} sampled active repositories (${pct(ratio)}) ${label}.`, { ...details, matching, total: assessed.length, ratio });
 }
@@ -155,6 +192,22 @@ function rulesetStatus(rulesets, ruleTypes, filter = () => true) {
   if (relevant.some((rs) => rs.enforcement === 'evaluate')) return { status: 'partial', note: 'evaluate mode only' };
   return { status: 'fail', note: 'no matching ruleset' };
 }
+
+const DAY_MS = 86400000;
+
+/** Incident window from post-breach intake; end dates are inclusive. */
+function incidentWindow(evidence) {
+  const { start, end } = evidence.meta?.incident || {};
+  if (!start) return null;
+  return { start: Date.parse(start), end: end ? Date.parse(end) + DAY_MS : Infinity, label: `${start} to ${end || 'present'}` };
+}
+
+const inWindow = (window, timestamp) => {
+  const t = Date.parse(timestamp);
+  return Number.isFinite(t) && t >= window.start && t < window.end;
+};
+
+const NO_START = 'incident start date not provided';
 
 export const checks = {
   'GOV-01': (ev) => {
@@ -257,6 +310,111 @@ export const checks = {
     const cutoff = Date.now() - STALE_DAYS * 86400000;
     return repoCoverage(ev, (repo) => !repo.pushed_at || Date.parse(repo.pushed_at) >= cutoff, { label: `were pushed to within ${STALE_DAYS} days (others should be archived)`, pass: 0.9, partial: 0.75 });
   },
+  'PB-01': (ev) => {
+    const window = incidentWindow(ev);
+    const evaluated = perOrg(ev, 'orgSecrets', ({ items, truncated }) => {
+      if (!window) return { status: 'unknown', note: NO_START };
+      if (truncated && !items.some((s) => !(Date.parse(s.updated_at) >= window.start))) {
+        return { status: 'unknown', note: 'secret inventory was truncated; not all secrets were reviewed' };
+      }
+      if (!items.length) return { status: 'not_applicable', note: 'no organization secrets' };
+      const stale = items.filter((s) => !(Date.parse(s.updated_at) >= window.start)).map((s) => s.name);
+      if (!stale.length) return { status: 'pass' };
+      const note = `${stale.length}${truncated ? '+' : ''} of ${items.length} not rotated: ${listSome(stale, 3)}`;
+      return { status: stale.length === items.length ? 'fail' : 'partial', note };
+    }, 'organization secret rotation since the incident started', { pass: 'All rotated', fail: 'Not rotated' });
+    const truncated = Object.values(ev.orgs || {}).some((org) => org.orgSecrets?.ok && inventory(org.orgSecrets.data).truncated);
+    if (truncated && evaluated.status === 'pass') {
+      return result('unknown', `${evaluated.finding} The secret inventory was truncated; not all secrets could be reviewed.`, evaluated.details);
+    }
+    return evaluated;
+  },
+  'PB-02': (ev) => {
+    const window = incidentWindow(ev);
+    return postBreachPerOrg(ev, 'credentialAuthorizations', ({ items, truncated }) => {
+      if (!window) return { status: 'unknown', note: NO_START };
+      const recent = items.filter((c) => inWindow(window, c.authorizedAt));
+      if (!recent.length) return truncated ? { status: 'unknown', note: 'credential list was truncated; not all authorizations were reviewed' } : { status: 'pass' };
+      const who = [...new Set(recent.map((c) => c.login))];
+      return { status: 'partial', note: `${recent.length} credential(s) authorized during the incident window by ${listSome(who, 3)}` };
+    }, 'no unreviewed SSO credential authorizations from the incident window', { pass: 'None to review', partial: 'Review required' });
+  },
+  'PB-03': (ev) => {
+    const window = incidentWindow(ev);
+    const evaluated = postBreachPerOrg(ev, 'webhooks', (data) => {
+      const { items: hooks } = inventory(data);
+      const insecure = hooks.filter((h) => h.insecureSsl);
+      const nonHttps = hooks.filter((h) => h.https === false);
+      if (insecure.length || nonHttps.length) {
+        const findings = [];
+        if (insecure.length) findings.push(`${insecure.length} webhook(s) skip TLS verification (${listSome(insecure.map((h) => h.host), 3)})`);
+        if (nonHttps.length) findings.push(`${nonHttps.length} webhook(s) use non-HTTPS URLs (${listSome(nonHttps.map((h) => h.host), 3)})`);
+        return { status: 'fail', note: findings.join('; ') };
+      }
+      if (hooks.some((h) => h.https == null)) return { status: 'unknown', note: 'could not verify the URL scheme for every webhook' };
+      if (inventory(data).truncated) return { status: 'unknown', note: 'webhook inventory was truncated; not all hooks were reviewed' };
+      if (!hooks.length) return { status: 'pass' };
+      if (!window) return { status: 'partial', note: `${NO_START}; review all ${hooks.length} webhook(s)` };
+      const changed = hooks.filter((h) => inWindow(window, h.createdAt) || inWindow(window, h.updatedAt));
+      if (!changed.length) return { status: 'pass' };
+      return { status: 'partial', note: `${changed.length} webhook(s) created or changed during the incident window (${listSome(changed.map((h) => h.host), 3)})` };
+    }, 'verified organization webhooks with TLS verification');
+    const unknownScheme = Object.entries(ev.orgs || {})
+      .filter(([, org]) => org.webhooks?.ok && inventory(org.webhooks.data).items.some((hook) => hook.https == null))
+      .map(([name]) => name);
+    if (evaluated.status === 'pass' && unknownScheme.length) {
+      return result('unknown', `${evaluated.finding} HTTPS status could not be verified for ${listSome(unknownScheme)}.`, evaluated.details);
+    }
+    return evaluated;
+  },
+  'PB-04': (ev) => {
+    const window = incidentWindow(ev);
+    return postBreachPerOrg(ev, 'appInstallations', (data) => {
+      const { items: installs, truncated } = inventory(data);
+      if (truncated) return { status: 'unknown', note: 'app installation inventory was truncated; not all installations were reviewed' };
+      if (!installs.length) return { status: 'pass' };
+      if (!window) return { status: 'partial', note: `${NO_START}; review all ${installs.length} installation(s)` };
+      const changed = installs.filter((i) => inWindow(window, i.createdAt) || inWindow(window, i.updatedAt));
+      if (!changed.length) return { status: 'pass' };
+      return { status: 'partial', note: `${changed.length} app installation(s) created or changed during the incident window (${listSome(changed.map((i) => i.app), 3)})` };
+    }, 'no unreviewed GitHub App installation changes from the incident window');
+  },
+  'PB-05': (ev) => {
+    const window = incidentWindow(ev);
+    const suspicious = (key) => !key.readOnly && (!window || inWindow(window, key.createdAt));
+    return sampleCoverage(ev, 'deployKeys', (data) => {
+      const { items: keys, truncated } = inventory(data);
+      return truncated ? null : !keys.some(suspicious);
+    }, {
+      label: window ? 'have no write-enabled deploy keys added during the incident window' : 'have no write-enabled deploy keys (incident start date not provided)',
+      pass: 1,
+      partial: 0.9,
+      incompleteBlocksPass: true,
+    });
+  },
+  'PB-06': (ev, { rubric } = {}) => {
+    const expected = Array.isArray(rubric?.highRiskAuditActions) ? JSON.stringify([...rubric.highRiskAuditActions].sort()) : null;
+    return postBreachPerOrg(ev, 'auditLogEvents', ({ highRisk, highRiskActions, truncated, temporalCoverage }) => {
+      // Counts are classified at collection time, so they are only meaningful for the action list that produced them.
+      if (!expected) return { status: 'unknown', note: 'the selected rubric does not define highRiskAuditActions' };
+      if (!Array.isArray(highRiskActions)) return { status: 'unknown', note: 'evidence does not record which high-risk audit actions were counted; recollect' };
+      if (JSON.stringify([...highRiskActions].sort()) !== expected) return { status: 'unknown', note: 'high-risk audit actions changed since collection; recollect' };
+      const entries = Object.entries(highRisk).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+      const total = entries.reduce((sum, [, n]) => sum + n, 0);
+      if (!total) {
+        if (temporalCoverage && temporalCoverage.complete !== true) return { status: 'unknown', note: 'audit log retention coverage is incomplete or unverified; review retained audit log streaming data' };
+        return truncated ? { status: 'unknown', note: 'the incident window exceeded the 1,000-event scan limit; use audit log streaming or a shorter window' } : { status: 'pass' };
+      }
+      return { status: 'partial', note: `${total}${truncated ? '+' : ''} high-risk events: ${listSome(entries.map(([action, n]) => `${action} ×${n}`), 4)}` };
+    }, 'no unreviewed high-risk audit log events in the incident window', { pass: 'None to review', partial: 'Review required' });
+  },
+  'PB-07': (ev) =>
+    perOrg(ev, 'actionsPermissions', (p) => {
+      if (p.enabled_repositories === 'none') return { status: 'not_applicable', note: 'Actions disabled' };
+      if (p.sha_pinning_required === true) return { status: 'pass' };
+      if (p.sha_pinning_required === false) return { status: 'fail', note: 'SHA pinning not required' };
+      return { status: 'unknown', note: 'SHA pinning setting was not returned by this GitHub version' };
+    }, 'required full-length commit SHA pinning for actions', { pass: 'Required', fail: 'Not required' }),
   'COL-01': (ev) => sampleCoverage(ev, 'codeowners', (has) => has, { label: 'have a CODEOWNERS file', pass: 0.8, partial: 0.4 }),
   'COL-02': (ev) => repoCoverage(ev, (r) => r.description.trim().length > 0, { label: 'have a description', pass: 0.8, partial: 0.5 }),
   'COL-03': (ev) => perOrg(ev, 'communityFiles', (f) => (f.contributing ? { status: 'pass' } : { status: 'fail', note: 'no .github/CONTRIBUTING.md' }), 'default contributing guidelines'),

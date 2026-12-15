@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline/promises';
 import { collect, EnterpriseUnavailableError } from '../src/collector.js';
 import { resolveToken } from '../src/github-client.js';
-import { assess, loadRubric, DEFAULT_RUBRIC_PATH } from '../src/engine.js';
+import { assess, loadRubric, resolveIncident, PROFILES } from '../src/engine.js';
 import { render } from '../src/report.js';
 import { createServer, loadAnswers } from '../src/server.js';
 import { readPrimerCss } from '../src/web-assets.js';
@@ -14,7 +14,10 @@ import { checkForUpdates } from '../src/updates.js';
 import { installLifecycle } from '../src/lifecycle.js';
 import { compareAssessments, renderComparisonMarkdown } from '../src/comparison.js';
 
-const DEMO_EVIDENCE = fileURLToPath(new URL('../examples/sample-evidence.json', import.meta.url));
+const DEMO_EVIDENCE = {
+  'well-architected': fileURLToPath(new URL('../examples/sample-evidence.json', import.meta.url)),
+  'post-breach': fileURLToPath(new URL('../examples/sample-evidence-post-breach.json', import.meta.url)),
+};
 let dashboard;
 const lifecycle = installLifecycle({
   onShutdown: () => {
@@ -31,8 +34,14 @@ Usage:
   gh-waf-assess assess   --evidence evidence.json [--answers answers.json] [--format md|json|html] [--out FILE] [--fail-under N]
   gh-waf-assess compare  --before assessment-old.json --after assessment-new.json [--format md|json] [--out FILE]
   gh-waf-assess serve    --evidence evidence.json [--answers answers.json] [--port 4173]
-  gh-waf-assess serve    --demo
-  gh-waf-assess rubric   [--rubric FILE]
+  gh-waf-assess serve    --demo [--profile post-breach]
+  gh-waf-assess rubric   [--profile NAME | --rubric FILE]
+
+Post-breach review (after incident response has contained the attacker):
+  gh-waf-assess run --profile post-breach --enterprise <slug> \
+    --incident-vectors leaked-credential,supply-chain --incident-start 2026-11-01 [--incident-end 2026-11-20]
+  Interactive sessions are prompted for missing incident details. List entry points with
+  \`gh-waf-assess rubric --profile post-breach\`.
 
 Options:
   --enterprise   Enterprise slug (enables enterprise-level checks and org discovery)
@@ -49,7 +58,13 @@ Options:
   --answers      Questionnaire answers file (default answers.json)
   --before       Earlier assessment JSON report for comparison
   --after        Later assessment JSON report for comparison
-  --rubric       Custom rubric JSON (default: built-in Well-Architected rubric)
+  --profile      Assessment profile: well-architected (default) or post-breach. serve and assess
+                 default to the profile recorded in the evidence file
+  --incident-vectors  Post-breach entry points (comma-separated vector IDs). serve and assess can
+                 override the vectors recorded in the evidence to reprioritize findings
+  --incident-start    Post-breach incident start date (YYYY-MM-DD); bounds audit log and rotation checks
+  --incident-end      Post-breach incident end date (YYYY-MM-DD, inclusive; default: present)
+  --rubric       Custom rubric JSON (default: the selected profile's built-in rubric)
   --format       Report format for \`assess\`: md, json, or html (default md)
   --out          Output file (default: evidence.json for collect, stdout for assess)
   --fail-under   Exit with code 2 when the overall score is below N (useful in automation)
@@ -76,7 +91,11 @@ const options = {
   answers: { type: 'string', default: 'answers.json' },
   before: { type: 'string' },
   after: { type: 'string' },
-  rubric: { type: 'string', default: DEFAULT_RUBRIC_PATH },
+  rubric: { type: 'string' },
+  profile: { type: 'string' },
+  'incident-vectors': { type: 'string' },
+  'incident-start': { type: 'string' },
+  'incident-end': { type: 'string' },
   format: { type: 'string', default: 'md' },
   out: { type: 'string' },
   'fail-under': { type: 'string' },
@@ -132,6 +151,72 @@ async function confirm(question) {
   }
 }
 
+function profileFor(values, evidence) {
+  const profile = values.profile || evidence?.meta?.profile || 'well-architected';
+  if (!Object.hasOwn(PROFILES, profile)) fail(`--profile must be one of: ${Object.keys(PROFILES).join(', ')}`);
+  return profile;
+}
+
+function rubricFor(values, profile) {
+  try {
+    return loadRubric(values.rubric || PROFILES[profile]);
+  } catch (err) {
+    fail(err.message);
+  }
+}
+
+const splitList = (value) => value.split(',').map((x) => x.trim()).filter(Boolean);
+
+async function ask(question) {
+  const rl = createInterface({ input: process.stdin, output: process.stderr });
+  try {
+    return (await rl.question(question)).trim();
+  } finally {
+    rl.close();
+  }
+}
+
+/** Structured post-breach intake: flags first, then interactive prompts for anything missing. */
+async function incidentIntake(values, rubric) {
+  const incident = {
+    vectors: values['incident-vectors'] ? splitList(values['incident-vectors']) : [],
+    start: values['incident-start'] || null,
+    end: values['incident-end'] || null,
+  };
+  const interactive = process.stdin.isTTY && process.stderr.isTTY;
+  if (interactive && !values['incident-vectors']) {
+    log('\nPost-breach intake. Which entry points were involved? (Leave blank if unknown.)');
+    rubric.incidentVectors.forEach((v, i) => log(`  ${i + 1}. ${v.name} — ${v.description}`));
+    const picks = splitList(await ask('Numbers, comma-separated: '));
+    incident.vectors = picks.map((n) => rubric.incidentVectors[Number(n) - 1]?.id ?? fail(`Invalid entry point number '${n}'`));
+  }
+  if (interactive && !values['incident-start']) incident.start = (await ask('Incident start date (YYYY-MM-DD, blank if unknown): ')) || null;
+  if (interactive && incident.start && !values['incident-end']) incident.end = (await ask('Incident end date (YYYY-MM-DD, blank if ongoing): ')) || null;
+  try {
+    const resolved = resolveIncident(rubric, incident);
+    if (!resolved.start) log('Warning: no incident start date. Audit log, secret rotation, and credential checks will be reported as not assessed.');
+    if (!resolved.vectors.length) log('No entry points selected; findings use default priority.');
+  } catch (err) {
+    fail(err.message);
+  }
+  return incident;
+}
+
+/** serve/assess can reprioritize with different vectors, but the window is fixed at collection time. */
+function incidentOverride(values, evidence, rubric) {
+  if (values['incident-start'] || values['incident-end']) fail('--incident-start and --incident-end apply when collecting; re-run collect to change the incident window');
+  if (!values['incident-vectors']) return undefined;
+  if (!rubric.incidentVectors) fail('--incident-vectors requires a rubric with incident vectors (use --profile post-breach)');
+  const base = evidence.meta?.incident || { start: null, end: null };
+  const incident = { ...base, vectors: splitList(values['incident-vectors']) };
+  try {
+    resolveIncident(rubric, incident);
+  } catch (err) {
+    fail(err.message);
+  }
+  return incident;
+}
+
 async function runCollect(values) {
   const token = resolveToken();
   if (!token) fail('No GitHub token found. Set GH_TOKEN/GITHUB_TOKEN or run `gh auth login`.');
@@ -153,6 +238,15 @@ async function runCollect(values) {
   if (!['recent', 'stratified'].includes(opts.sampleStrategy)) fail('--sample-strategy must be recent or stratified');
   if (!opts.sampleSeed) fail('--sample-seed must not be empty');
   if (opts.durationMinutes === 0) fail('--duration must be at least 1 minute');
+  opts.profile = profileFor(values);
+  if (opts.profile === 'post-breach') {
+    const rubric = rubricFor(values, opts.profile);
+    opts.incident = await incidentIntake(values, rubric);
+    opts.highRiskAuditActions = rubric.highRiskAuditActions;
+    log('Post-breach collection also reads Actions secret metadata, webhooks, app installations, SSO credential authorizations, deploy keys, and the audit log. Grant read:audit_log, admin:org_hook, and admin:org for full coverage. Secret values and key material are never read.');
+  } else if (values['incident-vectors'] || values['incident-start'] || values['incident-end']) {
+    fail('Incident options require --profile post-breach');
+  }
   let evidence;
   try {
     evidence = await collect(opts);
@@ -173,11 +267,17 @@ async function runCollect(values) {
   return { evidence, path: out };
 }
 
-function serve(values, evidence) {
-  const rubric = loadRubric(values.rubric);
+function serve(values, evidence, { collected = false } = {}) {
+  const rubric = rubricFor(values, profileFor(values, evidence));
+  const incident = collected ? undefined : incidentOverride(values, evidence, rubric);
   const port = positiveInt(values.port, 'port');
   const answersPath = values.answers;
-  const server = createServer({ rubric, evidence, answersPath, port });
+  let server;
+  try {
+    server = createServer({ rubric, evidence, answersPath, port, incident });
+  } catch (err) {
+    fail(err.message);
+  }
   dashboard = server;
   server.on('error', (err) => fail(err.message));
   server.listen(port, '127.0.0.1', () => {
@@ -220,7 +320,9 @@ async function main() {
       break;
     case 'assess': {
       if (!values.evidence) fail('--evidence is required');
-      const assessment = assess({ rubric: loadRubric(values.rubric), evidence: readJson(values.evidence), answers: loadAnswers(values.answers) });
+      const evidence = readJson(values.evidence);
+      const rubric = rubricFor(values, profileFor(values, evidence));
+      const assessment = assess({ rubric, evidence, answers: loadAnswers(values.answers), incident: incidentOverride(values, evidence, rubric) });
       const output = render(assessment, values.format);
       if (values.out) {
         writeOut(values.out, output);
@@ -231,23 +333,27 @@ async function main() {
       break;
     }
     case 'serve': {
-      const path = values.demo ? DEMO_EVIDENCE : values.evidence;
+      const path = values.demo ? DEMO_EVIDENCE[profileFor(values)] : values.evidence;
       if (!path) fail('--evidence is required (or use --demo)');
-      if (values.demo && values.answers === options.answers.default) values.answers = 'answers.demo.json';
+      if (values.demo && values.answers === options.answers.default) values.answers = profileFor(values) === 'post-breach' ? 'answers.post-breach-demo.json' : 'answers.demo.json';
       serve(values, readJson(path));
       break;
     }
     case 'run': {
       readPrimerCss();
       const { evidence } = await runCollect(values);
-      serve(values, evidence);
+      serve(values, evidence, { collected: true });
       break;
     }
     case 'rubric': {
-      const rubric = loadRubric(values.rubric);
+      const rubric = rubricFor(values, profileFor(values));
       for (const p of rubric.pillars) {
         process.stdout.write(`\n${p.name} (${p.url})\n`);
         for (const c of rubric.controls.filter((x) => x.pillar === p.id)) process.stdout.write(`  ${c.id}  [${c.type.padEnd(9)} w${c.weight}]  ${c.title}\n`);
+      }
+      if (rubric.incidentVectors?.length) {
+        process.stdout.write('\nIncident entry points (--incident-vectors)\n');
+        for (const v of rubric.incidentVectors) process.stdout.write(`  ${v.id.padEnd(24)} ${v.name}\n    Prioritizes: ${v.controls.join(', ')}\n`);
       }
       break;
     }

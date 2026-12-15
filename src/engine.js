@@ -6,14 +6,26 @@ import { accessRemediation, combinedAccessRemediation } from './permissions.js';
 import { remediationScriptFor } from './remediation-scripts.js';
 
 export const DEFAULT_RUBRIC_PATH = fileURLToPath(new URL('../rubric/well-architected.json', import.meta.url));
+export const PROFILES = {
+  'well-architected': DEFAULT_RUBRIC_PATH,
+  'post-breach': fileURLToPath(new URL('../rubric/post-breach.json', import.meta.url)),
+};
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const CONFIRMATION_CONTEXT = /^[a-f0-9]{64}$/;
 const ANSWERS = new Set(['yes', 'partial', 'no', 'na']);
 const SEVERITY = { 3: 'High', 2: 'Medium', 1: 'Low' };
+const CONFIRMATION_PROBES = {
+  'PB-02': 'credentialAuthorizations',
+  'PB-03': 'webhooks',
+  'PB-04': 'appInstallations',
+  'PB-06': 'auditLogEvents',
+};
 const fingerprint = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const ENTERPRISE_PROBES = ['saml', 'oidc', 'twoFactor', 'ipAllowList', 'auditLogStreams'];
 const ORG_PROBES = ['settings', 'rulesets', 'customProperties', 'owners', 'actionsPermissions', 'workflowPermissions', 'runnerGroups', 'selfHostedRunners', 'securityConfigurations', 'securityConfigurationDefaults', 'dependabotCriticalHigh', 'secretScanningOpen', 'communityFiles', 'copilot', 'repos', 'repoSample'];
 const SAMPLE_PROBES = ['codeowners', 'workflows'];
 
-function comparisonContext(rubric, evidence, controls) {
+function comparisonContext(rubric, evidence, controls, incident) {
   const orgs = Object.entries(evidence.orgs || {}).sort(([a], [b]) => a.localeCompare(b));
   const scopes = orgs.map(([name, org]) => ({
     name,
@@ -44,7 +56,7 @@ function comparisonContext(rubric, evidence, controls) {
     }
   }
   for (const control of controls) {
-    if ((control.source === 'automated' && control.status === 'unknown') || control.source === 'manual-override') {
+    if ((control.source === 'automated' && control.status === 'unknown') || control.source === 'manual-override' || control.source === 'assessor-confirmed') {
       failures.push([`controls/${control.id}`, 'unknown']);
     }
     for (const item of control.details?.breakdown?.items || []) {
@@ -57,6 +69,7 @@ function comparisonContext(rubric, evidence, controls) {
     scope: fingerprint({ apiUrl: evidence.meta?.apiUrl ?? null, enterprise: evidence.meta?.enterprise ?? null, discovery: evidence.meta?.orgDiscovery ?? null, scopes }),
     sampling: fingerprint({ sampleSize: evidence.meta?.sampleSize ?? null, maxRepos: evidence.meta?.maxRepos ?? null, sampleStrategy: evidence.meta?.sampleStrategy ?? null, sampleSeed: evidence.meta?.sampleSeed ?? null }),
     availability: fingerprint(failures),
+    ...(incident ? { incident: fingerprint({ vectors: incident.vectors.map((v) => v.id).sort(), start: incident.start, end: incident.end }) } : {}),
   };
 }
 
@@ -77,7 +90,42 @@ export function validateRubric(rubric, checks = builtInChecks) {
     if (c.type === 'automated' && !checks[c.id]) throw new Error(`Automated control ${c.id} has no check implementation`);
     if (c.type === 'manual' && !c.question) throw new Error(`Manual control ${c.id} needs a question`);
     if (!['automated', 'manual'].includes(c.type)) throw new Error(`Control ${c.id} has invalid type '${c.type}'`);
+    if (c.confirmable && (c.type !== 'automated' || !c.question)) throw new Error(`Confirmable control ${c.id} must be automated and have a question`);
   }
+  const actions = rubric.highRiskAuditActions;
+  if (actions !== undefined && (!Array.isArray(actions) || actions.some((x) => typeof x !== 'string' || !/^[a-z_]+(\.[a-z_]+)+$/.test(x)) || new Set(actions).size !== actions.length)) {
+    throw new Error('highRiskAuditActions must be a list of unique audit log action names such as hook.create');
+  }
+  const vectorIds = new Set();
+  for (const v of rubric.incidentVectors || []) {
+    if (!v.id || vectorIds.has(v.id)) throw new Error(`Incident vector '${v.id}' is missing or duplicated`);
+    vectorIds.add(v.id);
+    if (!v.name || !Array.isArray(v.controls) || !v.controls.length) throw new Error(`Incident vector ${v.id} needs a name and at least one control`);
+    for (const id of v.controls) if (!seen.has(id)) throw new Error(`Incident vector ${v.id} references unknown control ${id}`);
+    if (new Set(v.controls).size !== v.controls.length) throw new Error(`Incident vector ${v.id} lists a control more than once`);
+  }
+}
+
+/** Validates incident intake against the rubric and returns a normalized context, or null when none was given. */
+export function resolveIncident(rubric, incident) {
+  if (!incident) return null;
+  const { vectors = [], start = null, end = null } = incident;
+  const known = new Map((rubric.incidentVectors || []).map((v) => [v.id, v]));
+  for (const id of vectors) if (!known.has(id)) throw new Error(`Unknown incident vector '${id}'. Known vectors: ${[...known.keys()].join(', ') || 'none'}`);
+  for (const [name, value] of [['start', start], ['end', end]]) {
+    const parsed = value == null ? NaN : Date.parse(value);
+    if (value != null && (!DATE.test(value) || Number.isNaN(parsed) || new Date(parsed).toISOString().slice(0, 10) !== value)) {
+      throw new Error(`Incident ${name} date must use YYYY-MM-DD`);
+    }
+  }
+  if (start && end && end < start) throw new Error('Incident end date must not be before the start date');
+  const selected = [...new Set(vectors)].map((id) => known.get(id));
+  return {
+    vectors: selected.map(({ id, name }) => ({ id, name })),
+    start,
+    end,
+    relevantControls: [...new Set(selected.flatMap((v) => v.controls))].sort(),
+  };
 }
 
 export function normalizeAnswer(raw) {
@@ -85,7 +133,13 @@ export function normalizeAnswer(raw) {
   const obj = typeof raw === 'string' ? { answer: raw } : raw;
   const answer = String(obj.answer || '').toLowerCase();
   if (!ANSWERS.has(answer)) return null;
-  return { answer, notes: obj.notes || '' };
+  return {
+    answer,
+    notes: obj.notes || '',
+    ...(typeof obj.confirmationContext === 'string' && CONFIRMATION_CONTEXT.test(obj.confirmationContext)
+      ? { confirmationContext: obj.confirmationContext }
+      : {}),
+  };
 }
 
 export function maturityFor(score, rubric) {
@@ -118,6 +172,17 @@ function evidenceCoverage(evaluated, evidence) {
   };
 }
 
+function confirmationEvidence(control, evidence) {
+  const orgs = Object.entries(evidence.orgs || {}).sort(([a], [b]) => a.localeCompare(b));
+  if (control.id === 'PB-05') {
+    return orgs.map(([name, org]) => [name, org.repoSample?.ok
+      ? org.repoSample.data.map((repo) => [repo.name, repo.deployKeys ?? null])
+      : org.repoSample ?? null]);
+  }
+  const probe = CONFIRMATION_PROBES[control.id];
+  return probe ? orgs.map(([name, org]) => [name, org[probe] ?? null]) : evidence;
+}
+
 function evaluateControl(control, evidence, answers, rubric, checks) {
   const answer = normalizeAnswer(answers[control.id]);
   const fromAnswer = (source) => {
@@ -133,21 +198,49 @@ function evaluateControl(control, evidence, answers, rubric, checks) {
 
   let r;
   try {
-    r = checks[control.id](evidence);
+    r = checks[control.id](evidence, { rubric });
   } catch (err) {
     r = { status: 'unknown', finding: `Check failed: ${err.message}`, details: {} };
   }
+  const confirmationContext = control.confirmable
+    ? fingerprint({
+      status: r.status,
+      finding: r.finding,
+      details: r.details ?? {},
+      scope: { apiUrl: evidence.meta?.apiUrl ?? null, enterprise: evidence.meta?.enterprise ?? null, sample: Boolean(evidence.meta?.sample) },
+      incident: evidence.meta?.incident ?? null,
+      evidence: confirmationEvidence(control, evidence),
+      question: control.question ?? null,
+    })
+    : null;
+  const confirmationMatches = control.confirmable && answer?.confirmationContext === confirmationContext;
   // Assessors can supply an answer for an automated control the token could not evaluate.
-  if (r.status === 'unknown' && answer) return { ...fromAnswer('manual-override'), details: r.details, automatedFinding: r.finding };
+  if (r.status === 'unknown' && answer && (!control.confirmable || confirmationMatches)) {
+    return { ...fromAnswer('manual-override'), details: r.details, automatedFinding: r.finding, ...(control.confirmable ? { confirmationContext } : {}) };
+  }
+  // Confirmable controls flag items for human review; an assessor answer records the review outcome.
+  if (control.confirmable && answer && confirmationMatches && (r.status === 'partial' || r.status === 'fail')) {
+    return { ...fromAnswer('assessor-confirmed'), details: r.details, automatedFinding: r.finding, automatedStatus: r.status, confirmationContext };
+  }
   const score = r.status in rubric.scoring.statusScores ? rubric.scoring.statusScores[r.status] : null;
-  return { status: r.status, score, finding: r.finding, details: r.details, source: 'automated' };
+  return { status: r.status, score, finding: r.finding, details: r.details, source: 'automated', ...(control.confirmable ? { confirmationContext } : {}) };
 }
 
-export function assess({ rubric, evidence, answers = {}, checks = builtInChecks }) {
+export function assess({ rubric, evidence, answers = {}, checks = builtInChecks, incident }) {
+  // Evidence collected for the post-breach profile can still be assessed with a rubric that has no incident vectors.
+  const collectedIncident = rubric.incidentVectors ? evidence.meta?.incident : null;
+  const incidentInput = incident === undefined ? collectedIncident
+    : incident === null ? null : { ...collectedIncident, ...incident };
+  if (incidentInput && ['start', 'end'].some((key) => (incidentInput[key] ?? null) !== (collectedIncident?.[key] ?? null))) {
+    throw new Error('Incident window is fixed at collection time; recollect to change it');
+  }
+  const incidentContext = resolveIncident(rubric, incidentInput);
+  const relevant = new Set(incidentContext?.relevantControls || []);
+  const multiplier = rubric.incidentPriorityMultiplier || 2;
   const controls = rubric.controls.map((control) => {
     const evaluated = evaluateControl(control, evidence, answers, rubric, checks);
     const notes = normalizeAnswer(answers[control.id])?.notes || '';
-    const assessed = { ...control, ...evaluated, evidenceCoverage: evidenceCoverage(evaluated, evidence), notes, severity: SEVERITY[control.weight] || 'Low' };
+    const assessed = { ...control, ...evaluated, evidenceCoverage: evidenceCoverage(evaluated, evidence), notes, severity: SEVERITY[control.weight] || 'Low', ...(incidentContext ? { incidentRelevant: relevant.has(control.id) } : {}) };
     return { ...assessed, remediationScript: remediationScriptFor(assessed, { apiUrl: evidence.meta?.apiUrl, generatedAt: evidence.meta?.generatedAt }) };
   });
 
@@ -174,7 +267,7 @@ export function assess({ rubric, evidence, answers = {}, checks = builtInChecks 
 
   const improvements = controls
     .filter((c) => c.score != null && c.score < 1)
-    .map((c) => ({ id: c.id, pillar: c.pillar, area: c.area, title: c.title, status: c.status, severity: c.severity, priority: Math.round(c.weight * (1 - c.score) * 100) / 100, finding: c.finding, remediation: c.remediation, benefits: c.benefits, considerations: c.considerations, references: c.references }))
+    .map((c) => ({ id: c.id, pillar: c.pillar, area: c.area, title: c.title, status: c.status, severity: c.severity, priority: Math.round(c.weight * (1 - c.score) * (c.incidentRelevant ? multiplier : 1) * 100) / 100, ...(incidentContext ? { incidentRelevant: c.incidentRelevant } : {}), finding: c.finding, remediation: c.remediation, benefits: c.benefits, considerations: c.considerations, references: c.references }))
     .sort((a, b) => b.priority - a.priority || a.id.localeCompare(b.id));
 
   const coverageGaps = controls
@@ -192,7 +285,9 @@ export function assess({ rubric, evidence, answers = {}, checks = builtInChecks 
       organizations: evidence.meta?.organizations || Object.keys(evidence.orgs || {}),
       organizationInventoryUnavailable: evidence.meta?.orgDiscovery?.ok === false,
       apiUrl: evidence.meta?.apiUrl || null,
-      comparisonContext: comparisonContext(rubric, evidence, controls),
+      comparisonContext: comparisonContext(rubric, evidence, controls, incidentContext),
+      ...(evidence.meta?.profile ? { profile: evidence.meta.profile } : {}),
+      ...(incidentContext ? { incident: { ...incidentContext, priorityMultiplier: multiplier } } : {}),
     },
     overall: {
       score: overallScore,

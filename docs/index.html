@@ -32,6 +32,7 @@
         <li><a class="Link--primary" href="#questionnaire">Answer questions</a></li>
         <li><a class="Link--primary" href="#coverage">Understand coverage</a></li>
         <li><a class="Link--primary" href="#export">Export and act</a></li>
+        <li><a class="Link--primary" href="#post-breach">Post-breach review</a></li>
         <li><a class="Link--primary" href="#troubleshooting">Troubleshooting</a></li>
       </ul>
     </nav>
@@ -146,6 +147,20 @@ node bin/gh-waf-assess.js assess --evidence evidence.json --answers answers.json
   --format json --out reports/assessment.json</code></pre>
       <p>For automation, <code>--fail-under N</code> exits with code 2 when the overall score is below the threshold. Review coverage separately; the score alone does not establish completeness. Run <code>node bin/gh-waf-assess.js --help</code> for all options or <code>node bin/gh-waf-assess.js rubric</code> to list controls. A custom rubric can be supplied with <code>--rubric path/to/rubric.json</code>; new automated controls also require check implementations.</p>
       <p>Read the <a href="https://github.com/beardofedu/github-enterprise-assessment/blob/main/docs/implementation-guide.md">implementation guide</a> and <a href="https://github.com/beardofedu/github-enterprise-assessment/blob/main/docs/official-updates.md">daily official GitHub updates digest</a> before applying changes. The digest tracks upstream GitHub guidance; the <a href="changelog.html">tool changelog</a> tracks this project.</p>
+    </section>
+
+    <section class="markdown-body mt-6" id="post-breach">
+      <h2>Post-breach hardening review</h2>
+      <p>After an incident has been contained, the post-breach profile assesses how to avoid a repeat. It uses the same dashboard with a separate rubric organized as <strong>Contain now</strong>, <strong>Harden next</strong>, and <strong>Detect and respond</strong>. It is a hardening review, not a forensic investigation: finish incident response first.</p>
+      <pre><code>node bin/gh-waf-assess.js serve --demo --profile post-breach
+node bin/gh-waf-assess.js run --profile post-breach --enterprise YOUR_ENTERPRISE_SLUG \
+  --incident-vectors leaked-credential,supply-chain --incident-start 2026-10-06</code></pre>
+      <ul>
+        <li><strong>Incident intake:</strong> choose the entry points (<code>leaked-credential</code>, <code>compromised-account</code>, <code>supply-chain</code>, <code>third-party-integration</code>, <code>insider</code>, <code>data-exposure</code>) and the incident window. Interactive sessions prompt for missing details. Controls mapped to the selected entry points are labeled <strong>Incident-related</strong> and their priority is doubled.</li>
+        <li><strong>Extra read-only evidence:</strong> Actions secret update dates, SSO credential authorizations, webhook destination hosts, GitHub App installations, deploy keys on sampled repositories, and counts of high-risk audit log events in the window. Secret values, key material, and full webhook URLs are never stored. Grant <code>read:audit_log</code>, <code>admin:org_hook</code>, and <code>admin:org</code> for full coverage.</li>
+        <li><strong>Confirming findings:</strong> items flagged for review, such as a webhook created during the incident window, appear in the questionnaire. Answer after verifying them; the report keeps the automated finding beside your answer.</li>
+      </ul>
+      <p>A daily agentic workflow reviews GitHub changelog and documentation changes and opens a draft pull request when the entry point mappings or guidance links need updating. See the <a href="https://github.com/beardofedu/github-enterprise-assessment#keeping-post-breach-mappings-current">README</a> for setup.</p>
     </section>
 
     <section class="markdown-body mt-6" id="troubleshooting">

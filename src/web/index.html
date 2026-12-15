@@ -67,7 +67,7 @@
 <header class="Header">
   <div class="container-xl px-3 py-3 header-content">
     <div>
-      <h1 class="h2 m-0">GitHub Well-Architected Enterprise Assessment</h1>
+      <h1 class="h2 m-0" id="report-title">GitHub Well-Architected Enterprise Assessment</h1>
       <p class="color-fg-muted m-0" id="subtitle">Loading assessment…</p>
     </div>
     <div class="header-actions">
@@ -87,6 +87,7 @@
   </div>
 </header>
 <main class="container-xl px-3 py-4" id="main-content">
+  <section class="flash flash-warn mb-4" id="incident-context" aria-labelledby="incident-context-title" hidden></section>
   <section class="summary-grid mb-4" id="summary" aria-label="Assessment summary"></section>
   <nav class="UnderlineNav mb-3" aria-label="Assessment views">
     <div class="UnderlineNav-body" role="tablist" aria-label="Assessment sections">
@@ -131,7 +132,12 @@ const pill = (status) => {
   return `<span class="Label ${styles[status] || 'Label--secondary'}">${esc(status.replace('_', ' '))}</span>`;
 };
 const pillarName = (id) => data.pillars.find((p) => p.id === id)?.name || id;
-const refs = (list) => (list || []).map((u) => `<a href="${esc(u)}" rel="noopener">Well-Architected guidance</a>`).join(' · ');
+const isWellArchitected = () => !data.meta.rubric?.id || data.meta.rubric.id === 'github-well-architected';
+const guidanceLabel = () => isWellArchitected() ? 'Well-Architected guidance' : 'Guidance';
+const reportTitle = () => isWellArchitected() || !data.meta.rubric?.title ? 'GitHub Well-Architected Enterprise Assessment' : data.meta.rubric.title;
+const incidentLabel = (c) => c?.incidentRelevant ? ' <span class="Label Label--accent">Incident-related</span>' : '';
+const isAssessorSource = (c) => ['manual', 'manual-override', 'assessor-confirmed'].includes(c?.source);
+const refs = (list) => (list || []).map((u) => `<a href="${esc(u)}" rel="noopener">${guidanceLabel()}</a>`).join(' · ');
 const implementationGuideLink = () => STATIC ? '' : '<a href="/implementation-guide">Implementation guide</a>';
 const documentationLink = (list) => {
   const url = (list || []).find((ref) => {
@@ -192,7 +198,7 @@ function downloadTask(control) {
         ...(affected.length ? affected.map((item) => `  - ${line(item.name)} (${item.status})${item.note ? `: ${line(item.note)}` : ''}`) : ['  - None identified in the available breakdown; verify applicability.']),
         `- **Known unassessed entities:** ${unassessed.length}`,
         ...(breakdown.sampled ? ['- Repository results are sampled and may not represent the full enterprise.'] : []),
-        ...(breakdown.truncated ? ['- Repository inventory was truncated; affected scope may be larger.'] : []),
+        ...(breakdown.truncated ? [`- ${breakdown.kind === 'repository' ? 'Repository inventory' : 'Evidence inventory'} was truncated; affected scope may be larger.`] : []),
         ...(breakdown.unavailable?.length ? [`- Repository inventory unavailable for: ${breakdown.unavailable.map(line).join(', ')}.`] : []),
       ] : ['- Entity-level scope was not collected. Confirm the affected scope before implementation.']),
       '',
@@ -299,7 +305,9 @@ function breakdownSections(control) {
     const strategy = data.meta.sampleStrategy ? ` Strategy: ${data.meta.sampleStrategy}${data.meta.sampleSeed ? ` (seed: ${data.meta.sampleSeed})` : ''}.` : '';
     notices.push(`Only sampled repositories were assessed. ${assessed} of ${items.length} known repositories were assessed. Other collected repositories are listed as not assessed.${strategy} The sample may not represent the entire enterprise.`);
   }
-  if (truncated) notices.push('Repository inventory was truncated by --max-repos. Increase the limit and recollect to include the rest.');
+  if (truncated) notices.push(kind === 'repository'
+    ? 'Repository inventory was truncated by --max-repos. Increase the limit and recollect to include the rest.'
+    : 'Evidence inventory was truncated; not all items could be reviewed.');
   if (unavailable.length) notices.push(`Repository inventory unavailable for: ${unavailable.join(', ')}.`);
   const sections = groups.map(([status, title]) => ({
     status, title,
@@ -362,8 +370,26 @@ function bindControlActions(el) {
   }));
 }
 
+function renderIncident() {
+  const el = document.getElementById('incident-context');
+  const incident = data.meta.incident;
+  if (!incident) { el.hidden = true; return; }
+  const window = incident.start ? `${incident.start} to ${incident.end || 'present'}` : 'Not provided. Secret rotation, credential authorization, and audit log checks are not assessed.';
+  el.innerHTML = `<h2 class="h4 mt-0" id="incident-context-title">Incident context</h2>
+    <p class="mb-2">This is a post-incident hardening review, not a forensic investigation. Confirm that incident response has contained active attacker access before relying on these results.</p>
+    <ul class="ml-3">
+      <li><strong>Entry points:</strong> ${incident.vectors.length ? incident.vectors.map((v) => esc(v.name)).join('; ') : 'Not specified; findings use default priority.'}</li>
+      <li><strong>Incident window:</strong> ${esc(window)}</li>
+      ${incident.vectors.length ? `<li><strong>Prioritization:</strong> ${incident.relevantControls.length} incident-related controls have their improvement priority multiplied by ${incident.priorityMultiplier}.</li>` : ''}
+    </ul>`;
+  el.hidden = false;
+}
+
 function renderSummary() {
   const m = data.meta, o = data.overall;
+  document.getElementById('report-title').textContent = reportTitle();
+  document.title = reportTitle();
+  renderIncident();
   const scope = [m.enterprise ? `Enterprise: ${m.enterprise}` : null, `${m.organizations.length} organization(s)`, m.evidenceGeneratedAt ? `Evidence: ${new Date(m.evidenceGeneratedAt).toLocaleString()}` : null].filter(Boolean).join(' · ');
   document.getElementById('subtitle').textContent = scope;
   const cards = [`<article class="Box p-3"><h2 class="h5 mt-0">Overall score</h2><div class="score">${o.score ?? '—'}</div>
@@ -376,7 +402,7 @@ function renderSummary() {
       ${scoreProgress(p.name, p.score)}
       <p class="text-small mb-1">${p.maturity ? esc(p.maturity.name) : 'Not assessed'} · ${p.coverage}% coverage</p>
       <p class="text-small color-fg-muted mb-0">${['pass','partial','fail','unknown','unanswered'].filter((s) => p.counts[s]).map((s) => `${p.counts[s]} ${s.replace('_', ' ')}`).join(' · ') || 'No assessed controls'}</p>
-      <a class="pillar-card-guidance text-small" href="${esc(p.url)}" aria-label="${esc(p.name)} Well-Architected guidance">Well-Architected guidance</a></article>`);
+      <a class="pillar-card-guidance text-small" href="${esc(p.url)}" aria-label="${esc(p.name)} ${guidanceLabel()}">${guidanceLabel()}</a></article>`);
   }
   const summary = document.getElementById('summary');
   summary.innerHTML = cards.join('');
@@ -437,7 +463,7 @@ function savePriorityInput(id, field, value) {
   }
 }
 function priorityEvidence(control) {
-  if (control?.source === 'manual' || control?.source === 'manual-override') {
+  if (isAssessorSource(control)) {
     return 'Confidence: assessor-provided; entity scope not measured.';
   }
   const b = control?.details?.breakdown;
@@ -462,7 +488,7 @@ function renderImprovements() {
     const control = data.controls.find((item) => item.id === c.id);
     const input = priorityInputs[c.id] || {};
     const options = (selected, labels) => `<option value="">Not set</option>${labels.map(([value, label]) => `<option value="${value}" ${selected === value ? 'selected' : ''}>${label}</option>`).join('')}`;
-    return `<tr><td>${i + 1}</td><td><strong>${esc(c.id)}</strong><br>${esc(c.title)}</td><td>${esc(pillarName(c.pillar))}<br><span class="color-fg-muted text-small">${esc(c.area)}</span></td><td>${pill(c.status)}</td><td><span class="Label ${c.severity === 'High' ? 'Label--danger' : c.severity === 'Medium' ? 'Label--attention' : 'Label--secondary'}">${esc(c.severity)}</span></td>
+    return `<tr><td>${i + 1}</td><td><strong>${esc(c.id)}</strong>${incidentLabel(c)}<br>${esc(c.title)}</td><td>${esc(pillarName(c.pillar))}<br><span class="color-fg-muted text-small">${esc(c.area)}</span></td><td>${pill(c.status)}</td><td><span class="Label ${c.severity === 'High' ? 'Label--danger' : c.severity === 'Medium' ? 'Label--attention' : 'Label--secondary'}">${esc(c.severity)}</span></td>
       <td>${findingText(control || c)}<div class="color-fg-muted text-small">${esc(priorityEvidence(control))}</div>
         <div class="implementation-actions"><label>Impact for ${esc(c.id)} <select class="form-select" data-priority-id="${esc(c.id)}" data-priority-field="impact">${options(input.impact, [['1','Low'],['2','Medium'],['3','High']])}</select></label>
         <label>Effort for ${esc(c.id)} <select class="form-select" data-priority-id="${esc(c.id)}" data-priority-field="effort">${options(input.effort, [['1','Low'],['2','Medium'],['3','High']])}</select></label></div>
@@ -471,7 +497,7 @@ function renderImprovements() {
         <span class="color-fg-muted text-small">Manual implementation or task export only</span>
         ${documentationLink(c.references)} ${implementationGuideLink()}</div></td></tr>`;
   }).join('');
-  el.innerHTML = `<h2 class="h3">Improvement areas</h2><p class="color-fg-muted">Default priority is control weight × gap. Optional quick-win ordering divides assessor impact by effort; items missing either input appear last. Scope and confidence are context, not inputs to this calculation. Inputs are saved only in this browser, not in exported reports.</p>
+  el.innerHTML = `<h2 class="h3">Improvement areas</h2><p class="color-fg-muted">Default priority is control weight × gap${data.meta.incident?.vectors.length ? `, multiplied by ${data.meta.incident.priorityMultiplier} for incident-related controls` : ''}. Optional quick-win ordering divides assessor impact by effort; items missing either input appear last. Scope and confidence are context, not inputs to this calculation. Inputs are saved only in this browser, not in exported reports.</p>
     <label>Order improvements <select class="form-select" id="priority-order"><option value="default" ${priorityOrder === 'default' ? 'selected' : ''}>Default priority</option><option value="quick-wins" ${priorityOrder === 'quick-wins' ? 'selected' : ''}>Assessor quick wins</option></select></label>
     <p class="color-fg-danger" role="alert" ${priorityStorageError ? '' : 'hidden'}>${esc(priorityStorageError)}</p>
     <div class="table-wrap" role="region" aria-label="Improvement areas table" tabindex="0"><table><thead><tr><th scope="col">#</th><th scope="col">Control</th><th scope="col">Pillar</th><th scope="col">Status</th><th scope="col">Severity</th><th scope="col">Finding &amp; recommendation</th></tr></thead><tbody>${rows}</tbody></table></div>`;
@@ -501,7 +527,7 @@ function renderControls() {
     <label class="filter-control" for="f-status">Status<select class="FormControl-select" id="f-status"><option value="">All statuses</option>${statuses.map((s) => `<option value="${esc(s)}" ${s === sf ? 'selected' : ''}>${esc(s.replace('_', ' '))}</option>`).join('')}</select></label>
     <span class="color-fg-muted" id="control-count" role="status" aria-live="polite">${rows.length} controls</span></div>
     <div class="table-wrap" role="region" aria-label="Controls table" tabindex="0"><table><thead><tr><th scope="col">Control</th><th scope="col">Pillar / area</th><th scope="col">Type</th><th scope="col">Weight</th><th scope="col">Status</th><th scope="col">Finding</th></tr></thead><tbody>${
-    rows.map((c) => `<tr><td><strong>${esc(c.id)}</strong><br>${esc(c.title)}</td><td>${esc(pillarName(c.pillar))}<br><span class="color-fg-muted text-small">${esc(c.area)}</span></td><td>${esc(c.source)}</td><td>${c.weight}</td><td>${pill(c.status)}</td>
+    rows.map((c) => `<tr><td><strong>${esc(c.id)}</strong>${incidentLabel(c)}<br>${esc(c.title)}</td><td>${esc(pillarName(c.pillar))}<br><span class="color-fg-muted text-small">${esc(c.area)}</span></td><td>${esc(c.source)}</td><td>${c.weight}</td><td>${pill(c.status)}</td>
       <td>${findingText(c)}${c.notes ? `<div class="text-small color-fg-muted">Notes: ${esc(c.notes)}</div>` : ''}<details><summary>Recommendation</summary>${esc(c.remediation)}${rationale(c)}<div class="text-small">${refs(c.references)}</div></details>
         ${c.status === 'pass' || c.status === 'not_applicable' ? '' : `<div class="implementation-actions"><button class="btn btn-sm" type="button" data-task="${esc(c.id)}" aria-label="Download task for ${esc(c.id)}: ${esc(c.title)}">Download task</button>
         <span class="color-fg-muted text-small">Manual implementation or task export only</span>
@@ -518,18 +544,20 @@ function renderControls() {
 
 function renderQuestionnaire() {
   const el = document.getElementById('tab-questionnaire');
-  const qs = data.controls.filter((c) => c.type === 'manual' || c.status === 'unknown' || c.source === 'manual-override');
+  const needsReview = (c) => c.confirmable && (c.source === 'assessor-confirmed' || (c.source === 'automated' && ['partial', 'fail'].includes(c.status)));
+  const qs = data.controls.filter((c) => c.type === 'manual' || c.status === 'unknown' || c.source === 'manual-override' || needsReview(c));
   const intro = STATIC ? '<p class="color-fg-muted">Static report — run <code>gh-waf-assess serve</code> to answer questions interactively.</p>'
-    : '<p class="color-fg-muted">Answer process and practice questions that the API cannot observe. Unknown automated controls can also be answered manually. Answers are saved locally to your answers file. To start from saved answers, use Load answers.json above. Imported entries replace matching answers and notes; other answers and collected evidence are kept.</p>';
+    : '<p class="color-fg-muted">Answer process and practice questions that the API cannot observe. Unknown automated controls can also be answered manually, and automated findings flagged for review can be confirmed after you verify them. Answers are saved locally to your answers file. To start from saved answers, use Load answers.json above. Imported entries replace matching answers and notes; other answers and collected evidence are kept.</p>';
   el.innerHTML = '<h2 class="h3">Questionnaire</h2>' + intro + data.pillars.map((p) => {
     const items = qs.filter((c) => c.pillar === p.id);
     if (!items.length) return '';
     return `<h3>${esc(p.name)}</h3>` + items.map((c) => {
-      const current = c.source === 'automated' && c.status === 'unknown' ? '' : ({ pass: 'yes', partial: 'partial', fail: 'no', not_applicable: 'na' }[c.status] || '');
-      const question = c.question || `${c.title}? (Automated check could not run: ${c.automatedFinding || c.finding})`;
+      const current = c.source === 'automated' ? '' : ({ pass: 'yes', partial: 'partial', fail: 'no', not_applicable: 'na' }[c.status] || '');
+      const question = needsReview(c) ? `${c.question} (Automated finding: ${c.automatedFinding || c.finding})`
+        : c.question || `${c.title}? (Automated check could not run: ${c.automatedFinding || c.finding})`;
       const questionId = `question-${esc(c.id)}`;
       const noteId = `notes-${esc(c.id)}`;
-      return `<article class="q" data-id="${esc(c.id)}"><p id="${questionId}" class="mb-2"><strong>${esc(c.id)}</strong> ${pill(c.status)} — ${esc(question)}</p>
+      return `<article class="q" data-id="${esc(c.id)}" data-confirmation-context="${esc(c.confirmationContext || '')}"><p id="${questionId}" class="mb-2"><strong>${esc(c.id)}</strong> ${pill(c.status)} — ${esc(question)}</p>
         <fieldset class="q-options"><legend class="sr-only">${esc(c.id)} assessment response</legend><div>${['yes','partial','no','na'].map((a) => `<label><input class="FormControl-radio" type="radio" name="a-${esc(c.id)}" value="${a}" aria-describedby="${questionId}" ${current === a ? 'checked' : ''} ${STATIC ? 'disabled' : ''}> ${a === 'na' ? 'Not applicable' : a[0].toUpperCase() + a.slice(1)}</label>`).join('')}</div></fieldset>
         <label for="${noteId}">Notes / evidence (optional)</label><textarea class="FormControl-input d-block mt-1" id="${noteId}" aria-describedby="${questionId}" ${STATIC ? 'disabled' : ''}>${esc(c.notes)}</textarea></article>`;
     }).join('');
@@ -542,7 +570,7 @@ function renderQuestionnaire() {
       const toast = document.getElementById('toast');
       const error = document.getElementById('save-error');
       try {
-        const res = await fetch('/api/answers', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: q.dataset.id, answer, notes: q.querySelector('textarea').value }) });
+        const res = await fetch('/api/answers', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: q.dataset.id, answer, notes: q.querySelector('textarea').value, confirmationContext: q.dataset.confirmationContext }) });
         if (!res.ok) throw new Error('Answer could not be saved.');
         data = await res.json();
         renderSummary(); renderImprovements(); renderControls(); renderGaps();

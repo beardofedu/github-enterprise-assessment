@@ -33,7 +33,8 @@ async function axe(page, label) {
     contentType: "application/javascript",
     body: axeSource,
   }));
-  await page.addScriptTag({ url: new URL("/__test/axe.js", page.url()).href });
+  if (page.url().startsWith("file:")) await page.addScriptTag({ content: axeSource });
+  else await page.addScriptTag({ url: new URL("/__test/axe.js", page.url()).href });
   const results = await page.evaluate(async () => window.axe.run(document, {
     runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"] },
   }));
@@ -509,6 +510,30 @@ try {
   const automatedRow = gaps.locator("#tab-improvements tbody tr").filter({ has: gaps.locator("strong", { hasText: "SEC-02" }) });
   assert.match(await automatedRow.textContent(), new RegExp(`Known affected repositories: ${affected}\\.`));
   await gaps.close();
+
+  const breachEvidence = JSON.parse(readFileSync(new URL("../examples/sample-evidence-post-breach.json", import.meta.url), "utf8"));
+  const breachRubric = loadRubric(new URL("../rubric/post-breach.json", import.meta.url));
+  const breachReportPath = join(tempDir, "post-breach.html");
+  writeFileSync(breachReportPath, renderHtml(assess({ rubric: breachRubric, evidence: breachEvidence, answers: { "PB-04": "yes" } })));
+  for (const [colorScheme, viewport] of [["light", { width: 1440, height: 1000 }], ["dark", { width: 390, height: 844 }]]) {
+    const breach = await browser.newPage({ colorScheme, viewport });
+    await breach.goto(pathToFileURL(breachReportPath).href);
+    await breach.locator("#tab-controls tbody tr").first().waitFor({ state: "attached" });
+    assert.equal(await breach.locator("#report-title").textContent(), "GitHub Enterprise post-breach hardening review");
+    const banner = breach.getByRole("region", { name: "Incident context" });
+    assert.match(await banner.textContent(), /not a forensic investigation/);
+    assert.match(await banner.textContent(), /2026-10-06 to 2026-10-20/);
+    assert.ok(await breach.locator("#tab-improvements .Label--accent").count(), "incident-related improvements are labeled");
+    assert.equal(await breach.getByRole("link", { name: "Contain now Guidance" }).count(), 1);
+    await breach.getByRole("tab", { name: "Questionnaire" }).click();
+    assert.match(await breach.locator('.q[data-id="PB-03"]').textContent(), /Automated finding: .*skip TLS verification/);
+    assert.equal(await breach.locator('.q[data-id="PB-03"] input:checked').count(), 0, "flagged findings are not pre-answered");
+    assert.equal(await breach.locator('.q[data-id="PB-04"] input:checked').count(), 0, "saved confirmations without matching evidence context require review");
+    const reflow = await breach.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1);
+    assert.ok(reflow, `post-breach report must reflow at ${viewport.width}px`);
+    await axe(breach, `Post-breach report ${colorScheme} ${viewport.width}px`);
+    await breach.close();
+  }
 
   const narrow = await browser.newPage({ viewport: { width: 390, height: 844 }, colorScheme: "light" });
   await narrow.goto(url);

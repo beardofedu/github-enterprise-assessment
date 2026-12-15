@@ -1,7 +1,77 @@
 import { GitHubClient } from './github-client.js';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 
 export const COLLECTOR_VERSION = 1;
+export const PROFILES = ['well-architected', 'post-breach'];
+
+// Audit log actions that indicate persistence, privilege escalation, or control tampering are maintained
+// with the post-breach rubric so the daily mappings workflow can update them as data.
+export const HIGH_RISK_AUDIT_ACTIONS = JSON.parse(readFileSync(new URL('../rubric/post-breach.json', import.meta.url), 'utf8')).highRiskAuditActions;
+
+export const isHighRiskAction = (action, actions = HIGH_RISK_AUDIT_ACTIONS) => actions.some((prefix) => action === prefix || action?.startsWith(`${prefix}.`));
+
+function auditPhrase({ start, end }) {
+  return end ? `created:${start}..${end}` : `created:>=${start}`;
+}
+
+/** Read-only probes used only by the post-breach profile. Secret values, key material, and full webhook URLs are never stored. */
+function collectPostBreach(client, o, incident, highRiskAuditActions) {
+  const hostOf = (url) => {
+    try { return new URL(url).hostname; } catch { return 'unparseable URL'; }
+  };
+  const httpsOf = (url) => {
+    try { return new URL(url).protocol === 'https:'; } catch { return null; }
+  };
+  return {
+    orgSecrets: probe(async () => {
+      const { items, truncated } = await client.paginate(`/orgs/${o}/actions/secrets?per_page=100`, { max: 1000, pick: (d) => d.secrets });
+      return { items: items.map((x) => ({ name: x.name, updated_at: x.updated_at })), truncated };
+    }),
+    credentialAuthorizations: probe(async () => {
+      const { items, truncated } = await client.paginate(`/orgs/${o}/credential-authorizations?per_page=100`, { max: 5000 });
+      return {
+        items: items.map((c) => ({ login: c.login, type: c.credential_type, authorizedAt: c.credential_authorized_at, accessedAt: c.credential_accessed_at ?? null })),
+        truncated,
+      };
+    }),
+    webhooks: probe(async () => {
+      const { items, truncated } = await client.paginate(`/orgs/${o}/hooks?per_page=100`, { max: 500 });
+      return { items: items.map((h) => ({
+        id: h.id, active: Boolean(h.active), host: hostOf(h.config?.url), https: httpsOf(h.config?.url), insecureSsl: String(h.config?.insecure_ssl ?? '0') === '1',
+        events: h.events || [], createdAt: h.created_at, updatedAt: h.updated_at,
+      })), truncated };
+    }),
+    appInstallations: probe(async () => {
+      const { items, truncated } = await client.paginate(`/orgs/${o}/installations?per_page=100`, { max: 500, pick: (d) => d.installations });
+      return { items: items.map((i) => ({
+        app: i.app_slug, createdAt: i.created_at, updatedAt: i.updated_at, repositorySelection: i.repository_selection,
+      })), truncated };
+    }),
+    auditLogEvents: incident?.start
+      ? probe(async () => {
+        const host = new URL(client.apiUrl).hostname;
+        const cloud = host === 'api.github.com' || /^api\.[a-z0-9-]+\.ghe\.com$/.test(host);
+        const availableFrom = cloud ? new Date(Date.now() - 180 * 86400000).toISOString() : null;
+        const temporalCoverage = {
+          retentionDays: cloud ? 180 : null,
+          availableFrom,
+          complete: cloud ? Date.parse(incident.start) >= Date.parse(availableFrom) : null,
+        };
+        const phrase = encodeURIComponent(auditPhrase(incident));
+        const { items, truncated } = await client.paginate(`/orgs/${o}/audit-log?phrase=${phrase}&per_page=100`, { max: 1000 });
+        const highRisk = {};
+        for (const event of items) if (isHighRiskAction(event.action, highRiskAuditActions)) highRisk[event.action] = (highRisk[event.action] || 0) + 1;
+        const eventHashes = items.map((event) => createHash('sha256').update(JSON.stringify(event, (_key, value) =>
+          value && typeof value === 'object' && !Array.isArray(value)
+            ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)))
+            : value)).digest('hex')).sort();
+        const eventsDigest = createHash('sha256').update(JSON.stringify(eventHashes)).digest('hex');
+        return { window: { start: incident.start, end: incident.end || null }, scanned: items.length, truncated, highRisk, highRiskActions: [...highRiskAuditActions].sort(), eventsDigest, temporalCoverage };
+      })
+      : Promise.resolve({ ok: false, error: 'Incident start date not provided; audit log was not queried.' }),
+  };
+}
 
 /** Runs an API call and records success or failure without throwing, so one denied endpoint never aborts the run. */
 export async function probe(fn) {
@@ -110,18 +180,20 @@ function organizationSettings(s) {
   };
 }
 
-function estimateRequestCount(orgList, repositoryCounts, { enterprise, sampleSize, maxRepos }) {
+function estimateRequestCount(orgList, repositoryCounts, { enterprise, sampleSize, maxRepos, profile }) {
+  const extraOrg = profile === 'post-breach' ? 5 : 0;
+  const extraRepo = profile === 'post-breach' ? 1 : 0;
   const estimate = (enterprise ? 5 : 0) + (orgList.length ? Math.ceil(orgList.length / 100) : 0) + orgList.reduce((total, org) => {
     const knownCount = repositoryCounts[org];
     const boundedCount = Math.min(knownCount ?? maxRepos, maxRepos);
     const repoPages = Math.max(1, Math.ceil(boundedCount / 100));
     const sampledRepos = Math.min(sampleSize, boundedCount);
-    return total + 16 + repoPages + (sampledRepos * 2);
+    return total + 16 + extraOrg + repoPages + (sampledRepos * (2 + extraRepo));
   }, 0);
   return Math.max(1, estimate);
 }
 
-export async function collectOrg(client, org, { sampleSize = 25, maxRepos = 1000, concurrency = 4, orgInfo, sampleStrategy = 'recent', sampleSeed = 'github-enterprise-assessment' } = {}) {
+export async function collectOrg(client, org, { sampleSize = 25, maxRepos = 1000, concurrency = 4, orgInfo, sampleStrategy = 'recent', sampleSeed = 'github-enterprise-assessment', profile = 'well-architected', incident = null, highRiskAuditActions = HIGH_RISK_AUDIT_ACTIONS } = {}) {
   const o = encodeURIComponent(org);
   const settings = orgInfo
     ? Promise.resolve(orgInfo.ok ? { ...orgInfo, data: organizationSettings(orgInfo.data) } : orgInfo)
@@ -186,6 +258,7 @@ export async function collectOrg(client, org, { sampleSize = 25, maxRepos = 1000
     return { items: items.map(slimRepo), truncated };
   });
 
+  const postBreach = profile === 'post-breach' ? collectPostBreach(client, o, incident, highRiskAuditActions) : null;
   const result = {
     settings: await settings,
     rulesets: await rulesets,
@@ -204,6 +277,7 @@ export async function collectOrg(client, org, { sampleSize = 25, maxRepos = 1000
     repos: await repos,
     repoSample: { ok: false, error: 'Repository list unavailable' },
   };
+  if (postBreach) for (const [key, value] of Object.entries(postBreach)) result[key] = await value;
 
   if (result.repos.ok) {
     const active = selectRepositorySample(result.repos.data.items, { org, sampleSize, strategy: sampleStrategy, seed: sampleSeed });
@@ -220,7 +294,15 @@ export async function collectOrg(client, org, { sampleSize = 25, maxRepos = 1000
           }
         });
         const workflows = await probe(async () => (await client.get(`${rp}/actions/workflows?per_page=1`)).total_count ?? 0);
-        return { name: r.name, codeowners, workflows };
+        if (!postBreach) return { name: r.name, codeowners, workflows };
+        const deployKeys = await probe(async () => {
+          const { items, truncated } = await client.paginate(`${rp}/keys?per_page=100`, { max: 500 });
+          return {
+            items: items.map((k) => ({ readOnly: Boolean(k.read_only), createdAt: k.created_at, lastUsed: k.last_used ?? null })),
+            truncated,
+          };
+        });
+        return { name: r.name, codeowners, workflows, deployKeys };
       }),
     );
   }
@@ -237,8 +319,9 @@ export class EnterpriseUnavailableError extends Error {
   }
 }
 
-export async function collect({ token, apiUrl, enterprise, orgs, tokenOrgFallback = false, sampleSize = 25, sampleStrategy = 'recent', sampleSeed = 'github-enterprise-assessment', maxRepos = 1000, durationMinutes = null, log = () => {}, fetchImpl } = {}) {
+export async function collect({ token, apiUrl, enterprise, orgs, tokenOrgFallback = false, sampleSize = 25, sampleStrategy = 'recent', sampleSeed = 'github-enterprise-assessment', maxRepos = 1000, durationMinutes = null, profile = 'well-architected', incident = null, highRiskAuditActions = HIGH_RISK_AUDIT_ACTIONS, log = () => {}, fetchImpl } = {}) {
   if (!['recent', 'stratified'].includes(sampleStrategy)) throw new Error(`Unknown sample strategy '${sampleStrategy}'`);
+  if (!PROFILES.includes(profile)) throw new Error(`Unknown profile '${profile}'`);
   const client = new GitHubClient({ token, apiUrl, fetchImpl });
   if (durationMinutes) client.setRequestIntervalMs(1000);
   let orgList = orgs?.length ? orgs : null;
@@ -265,7 +348,7 @@ export async function collect({ token, apiUrl, enterprise, orgs, tokenOrgFallbac
 
   const repositoryCounts = Object.fromEntries(orgList.map((org) => [org, null]));
   if (durationMinutes) {
-    const preliminaryEstimate = estimateRequestCount(orgList, repositoryCounts, { enterprise, sampleSize, maxRepos });
+    const preliminaryEstimate = estimateRequestCount(orgList, repositoryCounts, { enterprise, sampleSize, maxRepos, profile });
     client.setRequestIntervalMs(Math.ceil(durationMinutes * 60_000 / preliminaryEstimate));
   }
   const orgInfo = {};
@@ -281,7 +364,7 @@ export async function collect({ token, apiUrl, enterprise, orgs, tokenOrgFallbac
   }
   const unknownRepositoryCounts = Object.entries(repositoryCounts).filter(([, count]) => count === null).map(([org]) => org);
   const knownRepositoryCount = Object.values(repositoryCounts).reduce((total, count) => total + (count ?? 0), 0);
-  const estimatedRequestCount = estimateRequestCount(orgList, repositoryCounts, { enterprise, sampleSize, maxRepos });
+  const estimatedRequestCount = estimateRequestCount(orgList, repositoryCounts, { enterprise, sampleSize, maxRepos, profile });
   log(`Footprint: ${orgList.length} organization(s), ${unknownRepositoryCounts.length ? `${knownRepositoryCount} known repositories (${unknownRepositoryCounts.length} organization count(s) unavailable)` : `${knownRepositoryCount} repositories`}.`);
   log(`Estimated minimum API requests: ${estimatedRequestCount}. To spread requests at about one per second, rerun with --duration ${Math.max(1, Math.ceil(estimatedRequestCount / 60))} (minutes).`);
   const requestIntervalMs = durationMinutes
@@ -295,7 +378,7 @@ export async function collect({ token, apiUrl, enterprise, orgs, tokenOrgFallbac
   const orgEvidence = {};
   for (const org of orgList) {
     log(`Collecting organization '${org}'...`);
-    orgEvidence[org] = await collectOrg(client, org, { sampleSize, sampleStrategy, sampleSeed, maxRepos, orgInfo: orgInfo[org] });
+    orgEvidence[org] = await collectOrg(client, org, { sampleSize, sampleStrategy, sampleSeed, maxRepos, orgInfo: orgInfo[org], profile, incident, highRiskAuditActions });
   }
 
   return {
@@ -319,6 +402,7 @@ export async function collect({ token, apiUrl, enterprise, orgs, tokenOrgFallbac
       sampleSeed: sampleStrategy === 'stratified' ? sampleSeed : null,
       maxRepos,
       requestCount: client.requestCount,
+      ...(profile === 'post-breach' ? { profile, incident: incident || { vectors: [], start: null, end: null } } : {}),
     },
     enterprise: enterpriseEvidence,
     orgs: orgEvidence,
