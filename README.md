@@ -92,6 +92,8 @@ The incident context is recorded in the evidence file. `serve` and `assess` use 
 
 **Confirming flagged findings.** Some checks flag items for human review rather than proving a problem: credentials authorized, webhooks or app installations changed, write-enabled deploy keys added, and high-risk audit events during the window. After you verify them, answer the matching question in the questionnaire. Confirmations are tied to the finding and evidence state reviewed; if either changes, the question must be answered again. The report keeps the automated finding next to your answer and records the source as `assessor-confirmed`.
 
+Audit evidence includes a digest of collected events so that event changes invalidate previous confirmations without storing raw event contents.
+
 ### Keeping post-breach mappings current
 
 The scheduled [Keep post-breach mappings current](.github/workflows/post-breach-mappings.md) [agentic workflow](https://github.github.com/gh-aw/) runs daily. It reviews the GitHub changelog, the GitHub security blog, and each rubric reference link. It updates the entry point mappings, guidance links, manual controls, and high-risk audit log actions (`highRiskAuditActions`), validates the rubric, and opens a draft pull request that cites its sources. Its pull requests can change only [`rubric/post-breach.json`](rubric/post-breach.json), so it never changes code, automated checks, or scoring. When a change needs a new automated check, it opens an issue instead. Run `npm test` before merging its pull requests. Setup:

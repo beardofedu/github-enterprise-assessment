@@ -54,7 +54,12 @@ function collectPostBreach(client, o, incident) {
         const { items, truncated } = await client.paginate(`/orgs/${o}/audit-log?phrase=${phrase}&per_page=100`, { max: 1000 });
         const highRisk = {};
         for (const event of items) if (isHighRiskAction(event.action)) highRisk[event.action] = (highRisk[event.action] || 0) + 1;
-        return { window: { start: incident.start, end: incident.end || null }, scanned: items.length, truncated, highRisk };
+        const eventHashes = items.map((event) => createHash('sha256').update(JSON.stringify(event, (_key, value) =>
+          value && typeof value === 'object' && !Array.isArray(value)
+            ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)))
+            : value)).digest('hex')).sort();
+        const eventsDigest = createHash('sha256').update(JSON.stringify(eventHashes)).digest('hex');
+        return { window: { start: incident.start, end: incident.end || null }, scanned: items.length, truncated, highRisk, eventsDigest };
       })
       : Promise.resolve({ ok: false, error: 'Incident start date not provided; audit log was not queried.' }),
   };

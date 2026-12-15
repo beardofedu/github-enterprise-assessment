@@ -67,7 +67,13 @@ function postBreachPerOrg(evidence, key, fn, label, labels = {}) {
     .filter(([, org]) => org[key]?.ok && inventory(org[key].data).truncated)
     .map(([name]) => name);
   if (!truncated.length) return evaluated;
-  return result('unknown', `${evaluated.finding} The ${label} inventory was truncated for ${listSome(truncated)}; not all items could be reviewed.`, evaluated.details);
+  const breakdown = evaluated.details.breakdown;
+  const items = breakdown.items.map((item) => truncated.includes(item.name)
+    ? { ...item, status: 'unknown', note: [item.note, 'Inventory truncated; not all items could be reviewed.'].filter(Boolean).join(' ') }
+    : item);
+  return result('unknown', `${evaluated.finding} The ${label} inventory was truncated for ${listSome(truncated)}; not all items could be reviewed.`, {
+    ...evaluated.details, breakdown: { ...breakdown, items, truncated: true },
+  });
 }
 
 function activeRepos(evidence) {

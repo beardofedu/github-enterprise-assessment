@@ -421,6 +421,22 @@ test('truncated post-breach organization inventories prevent aggregate passes', 
   assert.equal(byId(assess({ rubric: postBreach, evidence: audit }), 'PB-06').status, 'unknown');
 });
 
+test('truncated organization inventories retain findings but are unassessed in coverage', () => {
+  const evidence = structuredClone(breachSample);
+  const org = evidence.orgs['octo-platform'];
+  org.credentialAuthorizations.data.truncated = true;
+  org.auditLogEvents.data.truncated = true;
+  for (const id of ['PB-02', 'PB-06']) {
+    const control = byId(assess({ rubric: postBreach, evidence }), id);
+    const item = control.details.breakdown.items.find((entry) => entry.name === 'octo-platform');
+    assert.equal(item.status, 'unknown');
+    assert.match(item.note, id === 'PB-02' ? /credential\(s\) authorized/ : /high-risk events/);
+    assert.match(item.note, /truncated/);
+    assert.equal(control.evidenceCoverage.truncated, true);
+    assert.ok(control.evidenceCoverage.assessed < control.evidenceCoverage.knownTotal);
+  }
+});
+
 test('post-breach webhook, installation, and deploy-key truncation remains unassessed', () => {
   const truncated = structuredClone(breachSample);
   for (const org of Object.values(truncated.orgs)) {

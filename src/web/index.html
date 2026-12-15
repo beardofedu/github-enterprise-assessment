@@ -198,7 +198,7 @@ function downloadTask(control) {
         ...(affected.length ? affected.map((item) => `  - ${line(item.name)} (${item.status})${item.note ? `: ${line(item.note)}` : ''}`) : ['  - None identified in the available breakdown; verify applicability.']),
         `- **Known unassessed entities:** ${unassessed.length}`,
         ...(breakdown.sampled ? ['- Repository results are sampled and may not represent the full enterprise.'] : []),
-        ...(breakdown.truncated ? ['- Repository inventory was truncated; affected scope may be larger.'] : []),
+        ...(breakdown.truncated ? [`- ${breakdown.kind === 'repository' ? 'Repository inventory' : 'Evidence inventory'} was truncated; affected scope may be larger.`] : []),
         ...(breakdown.unavailable?.length ? [`- Repository inventory unavailable for: ${breakdown.unavailable.map(line).join(', ')}.`] : []),
       ] : ['- Entity-level scope was not collected. Confirm the affected scope before implementation.']),
       '',
@@ -305,7 +305,9 @@ function breakdownSections(control) {
     const strategy = data.meta.sampleStrategy ? ` Strategy: ${data.meta.sampleStrategy}${data.meta.sampleSeed ? ` (seed: ${data.meta.sampleSeed})` : ''}.` : '';
     notices.push(`Only sampled repositories were assessed. ${assessed} of ${items.length} known repositories were assessed. Other collected repositories are listed as not assessed.${strategy} The sample may not represent the entire enterprise.`);
   }
-  if (truncated) notices.push('Repository inventory was truncated by --max-repos. Increase the limit and recollect to include the rest.');
+  if (truncated) notices.push(kind === 'repository'
+    ? 'Repository inventory was truncated by --max-repos. Increase the limit and recollect to include the rest.'
+    : 'Evidence inventory was truncated; not all items could be reviewed.');
   if (unavailable.length) notices.push(`Repository inventory unavailable for: ${unavailable.join(', ')}.`);
   const sections = groups.map(([status, title]) => ({
     status, title,

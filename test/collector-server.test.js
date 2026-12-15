@@ -5,7 +5,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { collect, EnterpriseUnavailableError, selectRepositorySample } from '../src/collector.js';
 import { GitHubClient, graphqlUrlFor } from '../src/github-client.js';
 import { createServer } from '../src/server.js';
-import { loadRubric, PROFILES } from '../src/engine.js';
+import { assess, loadRubric, PROFILES } from '../src/engine.js';
 import { copyFileSync, cpSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -563,6 +563,40 @@ test('post-breach webhook, installation, and deploy-key collectors preserve pagi
   assert.equal(org.appInstallations.data.truncated, true);
   assert.equal(org.repoSample.data[0].deployKeys.data.items.length, 500);
   assert.equal(org.repoSample.data[0].deployKeys.data.truncated, true);
+});
+
+test('audit confirmation changes when equally counted events are replaced', async () => {
+  const events = Array.from({ length: 1000 }, (_, id) => ({ action: 'hook.create', id, privateDetail: 'never-store-this', extra: { first: 1, second: 2 } }));
+  const collectEvents = async (items) => {
+    const routes = {
+      '/orgs/acme': { body: { public_repos: 0, total_private_repos: 0 } },
+      '/orgs/acme/repos': { body: [] },
+      '/orgs/acme/audit-log': { body: items, link: '<https://api.test/next?page=2>; rel="next"' },
+    };
+    return collect({
+      token: 't', apiUrl: 'https://api.test', orgs: ['acme'], profile: 'post-breach',
+      incident: { vectors: [], start: '2026-10-06', end: null }, fetchImpl: mockFetch(routes),
+    });
+  };
+  const first = await collectEvents(events);
+  const reordered = await collectEvents([...events].reverse().map(({ action, id, privateDetail }) => ({
+    extra: { second: 2, first: 1 }, privateDetail, id, action,
+  })));
+  const changed = await collectEvents([{ ...events[0], id: 1000 }, ...events.slice(1)]);
+  const originalAudit = first.orgs.acme.auditLogEvents.data;
+  assert.equal(originalAudit.truncated, true);
+  assert.equal(originalAudit.eventsDigest, reordered.orgs.acme.auditLogEvents.data.eventsDigest);
+  assert.notEqual(originalAudit.eventsDigest, changed.orgs.acme.auditLogEvents.data.eventsDigest);
+  assert.deepEqual(originalAudit.highRisk, changed.orgs.acme.auditLogEvents.data.highRisk);
+  assert.ok(!JSON.stringify(first).includes('never-store-this'));
+
+  const rubric = loadRubric(PROFILES['post-breach']);
+  const control = (evidence, answers = {}) => assess({ rubric, evidence, answers }).controls.find((c) => c.id === 'PB-06');
+  const confirmationContext = control(first).confirmationContext;
+  const answers = { 'PB-06': { answer: 'yes', confirmationContext } };
+  assert.equal(control(first, answers).status, 'pass');
+  assert.notEqual(control(changed, answers).status, 'pass');
+  assert.notEqual(control(changed).confirmationContext, confirmationContext);
 });
 
 test('run starts the dashboard after collecting incident-window evidence', async (t) => {
