@@ -5,7 +5,10 @@ const CONTEXT = {
   scope: 'Enterprise, discovery, inventory, or sampled repositories changed.',
   sampling: 'Sampling or inventory limits changed.',
   availability: 'Unavailable evidence or access failures changed.',
+  incident: 'Post-breach incident entry points or window changed.',
 };
+// Optional context keys are compared only when at least one report records them.
+const OPTIONAL_CONTEXT = new Set(['incident']);
 
 function validate(report, label) {
   if (!report || typeof report !== 'object' || !report.meta || !Array.isArray(report.controls) || !report.overall) {
@@ -27,6 +30,7 @@ export function compareAssessments(before, after) {
   for (const [key, message] of Object.entries(CONTEXT)) {
     const oldValue = before.meta.comparisonContext?.[key];
     const newValue = after.meta.comparisonContext?.[key];
+    if (OPTIONAL_CONTEXT.has(key) && !oldValue && !newValue) continue;
     if (!oldValue || !newValue) warnings.push(`Cannot verify ${key}: comparison metadata is missing.`);
     else if (oldValue !== newValue) warnings.push(message);
   }

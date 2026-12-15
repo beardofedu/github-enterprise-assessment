@@ -96,11 +96,12 @@ function readBody(req) {
   });
 }
 
-export function createServer({ rubric, evidence, answersPath, port }) {
+export function createServer({ rubric, evidence, answersPath, port, incident }) {
   const primerCss = readPrimerCss();
   let answers = loadAnswers(answersPath);
   const allowedHosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`]);
-  const current = () => assess({ rubric, evidence, answers });
+  const current = () => assess({ rubric, evidence, answers, incident });
+  current(); // Fail at startup, not on first request, when the rubric and incident context are incompatible.
   const send = (res, status, body, type) => {
     res.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
     res.end(body);

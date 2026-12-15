@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { assess, loadRubric, validateRubric } from '../src/engine.js';
+import { assess, loadRubric, validateRubric, resolveIncident, PROFILES } from '../src/engine.js';
 import { checks } from '../src/checks.js';
 import { renderHtml, renderMarkdown } from '../src/report.js';
 
@@ -324,4 +324,98 @@ test('improvement areas explain why to implement each recommendation and when it
   const md = renderMarkdown(a);
   assert.ok(md.includes(`- **Why implement it:** ${gov03.benefits}`));
   assert.ok(md.includes(`- **Considerations / when it may not fit:** ${gov03.considerations}`));
+});
+
+const postBreach = loadRubric(PROFILES['post-breach']);
+const breachSample = JSON.parse(readFileSync(new URL('../examples/sample-evidence-post-breach.json', import.meta.url), 'utf8'));
+
+test('post-breach rubric validates incident vector mappings', () => {
+  assert.deepEqual(postBreach.pillars.map((p) => p.id), ['contain', 'harden', 'detect']);
+  const bad = structuredClone(postBreach);
+  bad.incidentVectors[0].controls.push('NOPE-1');
+  assert.throws(() => validateRubric(bad), /references unknown control NOPE-1/);
+  const dup = structuredClone(postBreach);
+  dup.incidentVectors.push({ ...dup.incidentVectors[0] });
+  assert.throws(() => validateRubric(dup), /missing or duplicated/);
+});
+
+test('incident entry points boost related improvements and are recorded in the report', () => {
+  // Derive expectations from the mappings so the daily mappings workflow can update them without test changes.
+  const mapped = (ids) => new Set(postBreach.incidentVectors.filter((v) => ids.includes(v.id)).flatMap((v) => v.controls));
+  const base = (i) => Math.round(postBreach.controls.find((c) => c.id === i.id).weight * (1 - byId(a, i.id).score) * 100) / 100;
+  const a = assess({ rubric: postBreach, evidence: breachSample });
+  const relevant = mapped(breachSample.meta.incident.vectors);
+  assert.deepEqual(a.meta.incident.vectors.map((v) => v.id), breachSample.meta.incident.vectors);
+  assert.deepEqual(a.meta.incident.relevantControls, [...relevant].sort());
+  for (const item of a.improvements) {
+    assert.equal(item.incidentRelevant, relevant.has(item.id));
+    assert.equal(item.priority, Math.round(base(item) * (relevant.has(item.id) ? postBreach.incidentPriorityMultiplier : 1) * 100) / 100);
+  }
+  assert.ok(a.improvements.some((i) => i.incidentRelevant) && a.improvements.some((i) => !i.incidentRelevant));
+
+  const other = postBreach.incidentVectors.find((v) => !breachSample.meta.incident.vectors.includes(v.id)).id;
+  const reprioritized = assess({ rubric: postBreach, evidence: breachSample, incident: { ...breachSample.meta.incident, vectors: [other] } });
+  assert.deepEqual(reprioritized.meta.incident.relevantControls, [...mapped([other])].sort());
+  assert.notEqual(reprioritized.meta.comparisonContext.incident, a.meta.comparisonContext.incident);
+  assert.equal(assess({ rubric: postBreach, evidence: breachSample, incident: { vectors: [] } }).improvements.every((i) => i.priority === base(i)), true);
+
+  const md = renderMarkdown(a);
+  assert.match(md, /^# GitHub Enterprise post-breach hardening review/);
+  assert.match(md, /## Incident context/);
+  assert.match(md, /not a forensic investigation/);
+  assert.match(md, /\*\*Incident window:\*\* 2026-10-06 to 2026-10-20/);
+  assert.ok(md.includes(`${a.improvements.find((i) => i.incidentRelevant).id} ⚑`));
+});
+
+test('incident intake rejects unknown vectors and invalid windows', () => {
+  assert.throws(() => resolveIncident(postBreach, { vectors: ['aliens'] }), /Unknown incident vector 'aliens'/);
+  assert.throws(() => resolveIncident(postBreach, { vectors: [], start: '10/06/2026' }), /YYYY-MM-DD/);
+  assert.throws(() => resolveIncident(postBreach, { vectors: [], start: '2026-10-20', end: '2026-10-06' }), /before the start/);
+  assert.equal(resolveIncident(postBreach, null), null);
+  // Post-breach evidence remains assessable with the Well-Architected rubric.
+  assert.equal(assess({ rubric, evidence: breachSample }).meta.incident, undefined);
+});
+
+test('post-breach checks do not pass when evidence lists were truncated', () => {
+  const truncated = structuredClone(breachSample);
+  truncated.orgs['octo-retail'].auditLogEvents.data.truncated = true;
+  truncated.orgs['octo-platform'].credentialAuthorizations.data = { items: [], truncated: true };
+  const a = assess({ rubric: postBreach, evidence: truncated });
+  assert.match(byId(a, 'PB-06').finding, /Not assessed: octo-retail/);
+  assert.equal(byId(a, 'PB-02').status, 'unknown');
+  assert.throws(() => validateRubric({ ...postBreach, highRiskAuditActions: ['hook.create', 'hook.create'] }), /highRiskAuditActions/);
+});
+
+test('window-dependent post-breach checks evaluate the incident window', () => {
+  const a = assess({ rubric: postBreach, evidence: breachSample });
+  assert.match(byId(a, 'PB-01').finding, /octo-platform \(1 of 3 not rotated: SLACK_WEBHOOK_URL\)/);
+  assert.match(byId(a, 'PB-01').finding, /octo-retail \(2 of 2 not rotated/);
+  assert.match(byId(a, 'PB-02').finding, /authorized during the incident window by build-bot/);
+  assert.match(byId(a, 'PB-03').finding, /skip TLS verification \(collector\.attacker\.example\)/);
+  assert.match(byId(a, 'PB-06').finding, /repository_ruleset\.update ×2/);
+  assert.equal(byId(a, 'PB-05').status, 'partial');
+  assert.equal(byId(a, 'PB-07').status, 'partial');
+
+  const noWindow = structuredClone(breachSample);
+  noWindow.meta.incident = { vectors: [], start: null, end: null };
+  const b = assess({ rubric: postBreach, evidence: noWindow });
+  assert.equal(byId(b, 'PB-01').status, 'unknown');
+  assert.equal(byId(b, 'PB-02').status, 'unknown');
+  assert.match(byId(b, 'PB-04').finding, /review all 2 installation/);
+  assert.match(byId(b, 'PB-05').finding, /incident start date not provided/);
+});
+
+test('assessor answers confirm flagged review findings but cannot override passing checks', () => {
+  const a = assess({ rubric: postBreach, evidence: breachSample, answers: { 'PB-04': { answer: 'yes', notes: 'repo-sync-helper approved in CHG-123' }, 'PB-07': 'yes' } });
+  const pb04 = byId(a, 'PB-04');
+  assert.equal(pb04.status, 'pass');
+  assert.equal(pb04.source, 'assessor-confirmed');
+  assert.equal(pb04.automatedStatus, 'partial');
+  assert.match(pb04.automatedFinding, /repo-sync-helper/);
+  assert.match(renderMarkdown(a), /Automated finding: .*repo-sync-helper/);
+  assert.equal(byId(a, 'PB-07').source, 'automated', 'non-confirmable controls ignore answers when evidence exists');
+  const clean = structuredClone(breachSample);
+  clean.orgs['octo-retail'].webhooks.data = [];
+  clean.orgs['octo-platform'].webhooks.data = clean.orgs['octo-platform'].webhooks.data.slice(0, 1);
+  assert.equal(byId(assess({ rubric: postBreach, evidence: clean, answers: { 'PB-03': 'no' } }), 'PB-03').source, 'automated');
 });

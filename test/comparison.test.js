@@ -126,3 +126,11 @@ test('comparison warns when successful alert results become truncated', () => {
     assert.equal(before.meta.comparisonContext.availability, assess({ rubric, evidence: countChanged }).meta.comparisonContext.availability);
   }
 });
+
+test('comparison warns when post-breach incident context changes', () => {
+  const base = { rubric: 'a', scope: 'a', sampling: 'a', availability: 'a' };
+  const before = report([['one', 'fail']], { ...base, incident: 'x' });
+  assert.deepEqual(compareAssessments(before, report([['one', 'pass']], { ...base, incident: 'x' })).warnings, []);
+  assert.deepEqual(compareAssessments(before, report([['one', 'pass']], { ...base, incident: 'y' })).warnings, ['Post-breach incident entry points or window changed.']);
+  assert.deepEqual(compareAssessments(before, report([['one', 'pass']], base)).warnings, ['Cannot verify incident: comparison metadata is missing.']);
+});

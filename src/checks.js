@@ -156,6 +156,22 @@ function rulesetStatus(rulesets, ruleTypes, filter = () => true) {
   return { status: 'fail', note: 'no matching ruleset' };
 }
 
+const DAY_MS = 86400000;
+
+/** Incident window from post-breach intake; end dates are inclusive. */
+function incidentWindow(evidence) {
+  const { start, end } = evidence.meta?.incident || {};
+  if (!start) return null;
+  return { start: Date.parse(start), end: end ? Date.parse(end) + DAY_MS : Infinity, label: `${start} to ${end || 'present'}` };
+}
+
+const inWindow = (window, timestamp) => {
+  const t = Date.parse(timestamp);
+  return Number.isFinite(t) && t >= window.start && t < window.end;
+};
+
+const NO_START = 'incident start date not provided';
+
 export const checks = {
   'GOV-01': (ev) => {
     if (!ev.enterprise) return result('unknown', 'Identity provider configuration requires running with --enterprise.');
@@ -257,6 +273,72 @@ export const checks = {
     const cutoff = Date.now() - STALE_DAYS * 86400000;
     return repoCoverage(ev, (repo) => !repo.pushed_at || Date.parse(repo.pushed_at) >= cutoff, { label: `were pushed to within ${STALE_DAYS} days (others should be archived)`, pass: 0.9, partial: 0.75 });
   },
+  'PB-01': (ev) => {
+    const window = incidentWindow(ev);
+    return perOrg(ev, 'orgSecrets', ({ items, truncated }) => {
+      if (!window) return { status: 'unknown', note: NO_START };
+      if (!items.length) return { status: 'not_applicable', note: 'no organization secrets' };
+      const stale = items.filter((s) => !(Date.parse(s.updated_at) >= window.start)).map((s) => s.name);
+      if (!stale.length) return { status: 'pass' };
+      const note = `${stale.length}${truncated ? '+' : ''} of ${items.length} not rotated: ${listSome(stale, 3)}`;
+      return { status: stale.length === items.length ? 'fail' : 'partial', note };
+    }, 'organization secret rotation since the incident started', { pass: 'All rotated', fail: 'Not rotated' });
+  },
+  'PB-02': (ev) => {
+    const window = incidentWindow(ev);
+    return perOrg(ev, 'credentialAuthorizations', ({ items, truncated }) => {
+      if (!window) return { status: 'unknown', note: NO_START };
+      const recent = items.filter((c) => inWindow(window, c.authorizedAt));
+      if (!recent.length) return truncated ? { status: 'unknown', note: 'credential list was truncated; not all authorizations were reviewed' } : { status: 'pass' };
+      const who = [...new Set(recent.map((c) => c.login))];
+      return { status: 'partial', note: `${recent.length} credential(s) authorized during the incident window by ${listSome(who, 3)}` };
+    }, 'no unreviewed SSO credential authorizations from the incident window', { pass: 'None to review', partial: 'Review required' });
+  },
+  'PB-03': (ev) => {
+    const window = incidentWindow(ev);
+    return perOrg(ev, 'webhooks', (hooks) => {
+      const insecure = hooks.filter((h) => h.insecureSsl);
+      if (insecure.length) return { status: 'fail', note: `${insecure.length} webhook(s) skip TLS verification (${listSome(insecure.map((h) => h.host), 3)})` };
+      if (!hooks.length) return { status: 'pass' };
+      if (!window) return { status: 'partial', note: `${NO_START}; review all ${hooks.length} webhook(s)` };
+      const changed = hooks.filter((h) => inWindow(window, h.createdAt) || inWindow(window, h.updatedAt));
+      if (!changed.length) return { status: 'pass' };
+      return { status: 'partial', note: `${changed.length} webhook(s) created or changed during the incident window (${listSome(changed.map((h) => h.host), 3)})` };
+    }, 'verified organization webhooks with TLS verification');
+  },
+  'PB-04': (ev) => {
+    const window = incidentWindow(ev);
+    return perOrg(ev, 'appInstallations', (installs) => {
+      if (!installs.length) return { status: 'pass' };
+      if (!window) return { status: 'partial', note: `${NO_START}; review all ${installs.length} installation(s)` };
+      const changed = installs.filter((i) => inWindow(window, i.createdAt) || inWindow(window, i.updatedAt));
+      if (!changed.length) return { status: 'pass' };
+      return { status: 'partial', note: `${changed.length} app installation(s) created or changed during the incident window (${listSome(changed.map((i) => i.app), 3)})` };
+    }, 'no unreviewed GitHub App installation changes from the incident window');
+  },
+  'PB-05': (ev) => {
+    const window = incidentWindow(ev);
+    const suspicious = (key) => !key.readOnly && (!window || inWindow(window, key.createdAt));
+    return sampleCoverage(ev, 'deployKeys', (keys) => !keys.some(suspicious), {
+      label: window ? 'have no write-enabled deploy keys added during the incident window' : 'have no write-enabled deploy keys (incident start date not provided)',
+      pass: 1,
+      partial: 0.9,
+    });
+  },
+  'PB-06': (ev) =>
+    perOrg(ev, 'auditLogEvents', ({ highRisk, truncated }) => {
+      const entries = Object.entries(highRisk).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+      const total = entries.reduce((sum, [, n]) => sum + n, 0);
+      if (!total) return truncated ? { status: 'unknown', note: 'the incident window exceeded the 1,000-event scan limit; use audit log streaming or a shorter window' } : { status: 'pass' };
+      return { status: 'partial', note: `${total}${truncated ? '+' : ''} high-risk events: ${listSome(entries.map(([action, n]) => `${action} ×${n}`), 4)}` };
+    }, 'no unreviewed high-risk audit log events in the incident window', { pass: 'None to review', partial: 'Review required' }),
+  'PB-07': (ev) =>
+    perOrg(ev, 'actionsPermissions', (p) => {
+      if (p.enabled_repositories === 'none') return { status: 'not_applicable', note: 'Actions disabled' };
+      if (p.sha_pinning_required === true) return { status: 'pass' };
+      if (p.sha_pinning_required === false) return { status: 'fail', note: 'SHA pinning not required' };
+      return { status: 'unknown', note: 'SHA pinning setting was not returned by this GitHub version' };
+    }, 'required full-length commit SHA pinning for actions', { pass: 'Required', fail: 'Not required' }),
   'COL-01': (ev) => sampleCoverage(ev, 'codeowners', (has) => has, { label: 'have a CODEOWNERS file', pass: 0.8, partial: 0.4 }),
   'COL-02': (ev) => repoCoverage(ev, (r) => r.description.trim().length > 0, { label: 'have a description', pass: 0.8, partial: 0.5 }),
   'COL-03': (ev) => perOrg(ev, 'communityFiles', (f) => (f.contributing ? { status: 'pass' } : { status: 'fail', note: 'no .github/CONTRIBUTING.md' }), 'default contributing guidelines'),

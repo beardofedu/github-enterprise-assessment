@@ -2,6 +2,9 @@
 // Scope requirements follow the "OAuth app tokens and personal access tokens (classic) need..." notes in the REST API docs.
 const ENDPOINT_SCOPES = [
   [/^\/enterprises\/[^/]+\/audit-log/, ['read:audit_log']],
+  [/^\/orgs\/[^/]+\/audit-log/, ['read:audit_log']],
+  [/^\/orgs\/[^/]+\/hooks/, ['admin:org_hook']],
+  [/^\/orgs\/[^/]+\/(installations|credential-authorizations)/, ['admin:org']],
   [/^\/enterprises\//, ['read:enterprise']],
   [/^\/orgs\/[^/]+\/actions\//, ['admin:org']],
   [/^\/orgs\/[^/]+\/copilot\//, ['read:org']],

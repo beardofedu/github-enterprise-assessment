@@ -27,6 +27,8 @@
       <h2>Unreleased</h2>
       <h3>Added</h3>
       <ul>
+        <li>A <a href="index.html#post-breach">post-breach hardening review profile</a> (<code>--profile post-breach</code>) with incident intake for entry points and the incident window, incident-aware prioritization, extra read-only evidence for secret rotation, credential authorizations, webhooks, app installations, deploy keys, and high-risk audit log events, and assessor confirmation of findings flagged for review. Includes a fictional demo (<code>serve --demo --profile post-breach</code>).</li>
+        <li>A daily agentic workflow that reviews official GitHub changes and proposes updates to the post-breach entry point mappings and guidance links in a draft pull request.</li>
         <li><a href="remediation-scripts.html">Optional remediation scripts</a> in <a href="index.html#remediation-scripts">downloaded tasks</a> for base permission, public repository creation, rulesets, code security configurations, allowed actions, and default <code>GITHUB_TOKEN</code> permissions. Scripts are pre-filled from evidence, dry-run by default, require a separate token for <code>--apply</code>, and are never run by the tool. The guide lists the <a href="remediation-scripts.html#settings">token access for each setting</a>.</li>
         <li>A <a href="index.html">user guide</a> covering demo setup, live collection, access, scoring, questionnaire imports, coverage gaps, report exports, and troubleshooting.</li>
         <li>Real dashboard screenshots using fictional demo data for <a href="index.html#quickstart">improvement areas</a>, <a href="index.html#review">control filters</a>, <a href="index.html#questionnaire">questionnaire answers</a>, and <a href="index.html#coverage">coverage gaps</a>.</li>
