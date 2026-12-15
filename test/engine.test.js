@@ -440,7 +440,7 @@ test('truncated organization inventories retain findings but are unassessed in c
 test('audit retention gaps remain unassessed across organizations and preserve observed events', () => {
   const evidence = structuredClone(breachSample);
   for (const org of Object.values(evidence.orgs)) {
-    org.auditLogEvents = { ok: true, data: { highRisk: {}, truncated: false, temporalCoverage: { complete: true } } };
+    org.auditLogEvents = { ok: true, data: { highRisk: {}, highRiskActions: [...postBreach.highRiskAuditActions], truncated: false, temporalCoverage: { complete: true } } };
   }
   const limited = evidence.orgs['octo-platform'].auditLogEvents.data;
   limited.temporalCoverage.complete = false;
@@ -558,4 +558,22 @@ test('assessor answers confirm flagged review findings but cannot override passi
   clean.orgs['octo-retail'].webhooks.data = [];
   clean.orgs['octo-platform'].webhooks.data = clean.orgs['octo-platform'].webhooks.data.slice(0, 1);
   assert.equal(byId(assess({ rubric: postBreach, evidence: clean, answers: { 'PB-03': 'no' } }), 'PB-03').source, 'automated');
+});
+
+test('PB-06 requires evidence counted with the selected rubric high-risk audit actions', () => {
+  const clean = structuredClone(breachSample);
+  for (const org of Object.values(clean.orgs)) org.auditLogEvents.data.highRisk = {};
+  assert.equal(byId(assess({ rubric: postBreach, evidence: clean }), 'PB-06').status, 'pass');
+
+  const changed = { ...postBreach, highRiskAuditActions: [...postBreach.highRiskAuditActions, 'org.remove_member'] };
+  const afterChange = byId(assess({ rubric: changed, evidence: clean }), 'PB-06');
+  assert.equal(afterChange.status, 'unknown');
+  assert.match(afterChange.finding, /changed since collection/);
+
+  const { highRiskAuditActions, ...custom } = postBreach;
+  assert.match(byId(assess({ rubric: custom, evidence: clean }), 'PB-06').finding, /does not define highRiskAuditActions/);
+
+  const legacy = structuredClone(clean);
+  for (const org of Object.values(legacy.orgs)) delete org.auditLogEvents.data.highRiskActions;
+  assert.match(byId(assess({ rubric: postBreach, evidence: legacy }), 'PB-06').finding, /does not record which high-risk audit actions/);
 });

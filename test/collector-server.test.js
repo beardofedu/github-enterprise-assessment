@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import http from 'node:http';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { collect, EnterpriseUnavailableError, selectRepositorySample } from '../src/collector.js';
+import { collect, EnterpriseUnavailableError, selectRepositorySample, HIGH_RISK_AUDIT_ACTIONS } from '../src/collector.js';
 import { GitHubClient, graphqlUrlFor } from '../src/github-client.js';
 import { createServer } from '../src/server.js';
 import { assess, loadRubric, PROFILES } from '../src/engine.js';
@@ -517,6 +517,7 @@ test('post-breach profile collects incident evidence without secret values, key 
   assert.equal(org.webhooks.data.items[0].insecureSsl, true);
   assert.deepEqual(org.appInstallations.data.items[0].app, 'helper');
   assert.deepEqual(org.auditLogEvents.data.highRisk, { 'hook.create': 2, 'org.update_member': 1 });
+  assert.deepEqual(org.auditLogEvents.data.highRiskActions, [...HIGH_RISK_AUDIT_ACTIONS].sort());
   assert.deepEqual(org.repoSample.data[0].deployKeys.data, {
     items: [{ readOnly: false, createdAt: '2026-10-12T00:00:00Z', lastUsed: null }],
     truncated: false,

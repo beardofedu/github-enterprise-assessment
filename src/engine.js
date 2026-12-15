@@ -198,7 +198,7 @@ function evaluateControl(control, evidence, answers, rubric, checks) {
 
   let r;
   try {
-    r = checks[control.id](evidence);
+    r = checks[control.id](evidence, { rubric });
   } catch (err) {
     r = { status: 'unknown', finding: `Check failed: ${err.message}`, details: {} };
   }

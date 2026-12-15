@@ -392,8 +392,13 @@ export const checks = {
       incompleteBlocksPass: true,
     });
   },
-  'PB-06': (ev) =>
-    postBreachPerOrg(ev, 'auditLogEvents', ({ highRisk, truncated, temporalCoverage }) => {
+  'PB-06': (ev, { rubric } = {}) => {
+    const expected = Array.isArray(rubric?.highRiskAuditActions) ? JSON.stringify([...rubric.highRiskAuditActions].sort()) : null;
+    return postBreachPerOrg(ev, 'auditLogEvents', ({ highRisk, highRiskActions, truncated, temporalCoverage }) => {
+      // Counts are classified at collection time, so they are only meaningful for the action list that produced them.
+      if (!expected) return { status: 'unknown', note: 'the selected rubric does not define highRiskAuditActions' };
+      if (!Array.isArray(highRiskActions)) return { status: 'unknown', note: 'evidence does not record which high-risk audit actions were counted; recollect' };
+      if (JSON.stringify([...highRiskActions].sort()) !== expected) return { status: 'unknown', note: 'high-risk audit actions changed since collection; recollect' };
       const entries = Object.entries(highRisk).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
       const total = entries.reduce((sum, [, n]) => sum + n, 0);
       if (!total) {
@@ -401,7 +406,8 @@ export const checks = {
         return truncated ? { status: 'unknown', note: 'the incident window exceeded the 1,000-event scan limit; use audit log streaming or a shorter window' } : { status: 'pass' };
       }
       return { status: 'partial', note: `${total}${truncated ? '+' : ''} high-risk events: ${listSome(entries.map(([action, n]) => `${action} ×${n}`), 4)}` };
-    }, 'no unreviewed high-risk audit log events in the incident window', { pass: 'None to review', partial: 'Review required' }),
+    }, 'no unreviewed high-risk audit log events in the incident window', { pass: 'None to review', partial: 'Review required' });
+  },
   'PB-07': (ev) =>
     perOrg(ev, 'actionsPermissions', (p) => {
       if (p.enabled_repositories === 'none') return { status: 'not_applicable', note: 'Actions disabled' };

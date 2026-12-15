@@ -1079,7 +1079,34 @@
             "integration_installation.create": 1,
             "org_credential_authorization.grant": 1,
             "repository_ruleset.update": 2
-          }
+          },
+          "highRiskActions": [
+            "business.add_admin",
+            "hook.config_changed",
+            "hook.create",
+            "integration_installation.create",
+            "integration_installation.repositories_added",
+            "oauth_application.create",
+            "org.add_member",
+            "org.disable_two_factor_requirement",
+            "org.invite_member",
+            "org.update_actions_secret",
+            "org.update_member",
+            "org_credential_authorization.grant",
+            "personal_access_token.access_granted",
+            "protected_branch.destroy",
+            "protected_branch.policy_override",
+            "public_key.create",
+            "repo.access",
+            "repo.add_member",
+            "repo.destroy",
+            "repo.transfer",
+            "repository_ruleset.destroy",
+            "repository_ruleset.update",
+            "secret_scanning_push_protection.bypass",
+            "team.add_member",
+            "team.add_repository"
+          ]
         }
       }
     },
@@ -1786,7 +1813,34 @@
           },
           "scanned": 96,
           "truncated": false,
-          "highRisk": {}
+          "highRisk": {},
+          "highRiskActions": [
+            "business.add_admin",
+            "hook.config_changed",
+            "hook.create",
+            "integration_installation.create",
+            "integration_installation.repositories_added",
+            "oauth_application.create",
+            "org.add_member",
+            "org.disable_two_factor_requirement",
+            "org.invite_member",
+            "org.update_actions_secret",
+            "org.update_member",
+            "org_credential_authorization.grant",
+            "personal_access_token.access_granted",
+            "protected_branch.destroy",
+            "protected_branch.policy_override",
+            "public_key.create",
+            "repo.access",
+            "repo.add_member",
+            "repo.destroy",
+            "repo.transfer",
+            "repository_ruleset.destroy",
+            "repository_ruleset.update",
+            "secret_scanning_push_protection.bypass",
+            "team.add_member",
+            "team.add_repository"
+          ]
         }
       }
     }
