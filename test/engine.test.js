@@ -437,6 +437,26 @@ test('truncated organization inventories retain findings but are unassessed in c
   }
 });
 
+test('audit retention gaps remain unassessed across organizations and preserve observed events', () => {
+  const evidence = structuredClone(breachSample);
+  for (const org of Object.values(evidence.orgs)) {
+    org.auditLogEvents = { ok: true, data: { highRisk: {}, truncated: false, temporalCoverage: { complete: true } } };
+  }
+  const limited = evidence.orgs['octo-platform'].auditLogEvents.data;
+  limited.temporalCoverage.complete = false;
+  for (const highRisk of [{}, { 'hook.create': 1 }]) {
+    limited.highRisk = highRisk;
+    const control = byId(assess({ rubric: postBreach, evidence }), 'PB-06');
+    assert.equal(control.status, 'unknown');
+    assert.equal(control.evidenceCoverage.assessed, 1);
+    assert.equal(control.evidenceCoverage.knownTotal, 2);
+    const entry = control.details.breakdown.items.find((item) => item.name === 'octo-platform');
+    assert.equal(entry.status, 'unknown');
+    assert.match(entry.note, /retention/);
+    if (highRisk['hook.create']) assert.match(entry.note, /hook.create ×1/);
+  }
+});
+
 test('post-breach webhook, installation, and deploy-key truncation remains unassessed', () => {
   const truncated = structuredClone(breachSample);
   for (const org of Object.values(truncated.orgs)) {

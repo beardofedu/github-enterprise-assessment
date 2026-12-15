@@ -599,6 +599,44 @@ test('audit confirmation changes when equally counted events are replaced', asyn
   assert.notEqual(control(changed).confirmationContext, confirmationContext);
 });
 
+test('Cloud audit retention coverage prevents passes for unavailable incident windows', async (t) => {
+  const now = Date.parse('2026-12-15T00:00:00Z');
+  t.mock.timers.enable({ apis: ['Date'], now });
+  const boundary = new Date(now - 180 * 86400000).toISOString();
+  const start = boundary.slice(0, 10);
+  const before = new Date(Date.parse(boundary) - 86400000).toISOString().slice(0, 10);
+  const rubric = loadRubric(PROFILES['post-breach']);
+  const collectWindow = (apiUrl, incident, events = []) => collect({
+    token: 't', apiUrl, orgs: ['acme'], profile: 'post-breach', incident,
+    fetchImpl: mockFetch({
+      [`${new URL(apiUrl).pathname.replace(/\/$/, '')}/orgs/acme`]: { body: { public_repos: 0, total_private_repos: 0 } },
+      [`${new URL(apiUrl).pathname.replace(/\/$/, '')}/orgs/acme/repos`]: { body: [] },
+      [`${new URL(apiUrl).pathname.replace(/\/$/, '')}/orgs/acme/audit-log`]: { body: events },
+    }),
+  });
+  for (const apiUrl of ['https://api.github.com', 'https://api.example.ghe.com']) {
+    for (const end of [before, start, null]) {
+      const evidence = await collectWindow(apiUrl, { vectors: [], start: before, end });
+      assert.deepEqual(evidence.orgs.acme.auditLogEvents.data.temporalCoverage, {
+        retentionDays: 180, availableFrom: boundary, complete: false,
+      });
+      assert.equal(evidence.orgs.acme.auditLogEvents.data.truncated, false);
+      const control = assess({ rubric, evidence }).controls.find((c) => c.id === 'PB-06');
+      assert.equal(control.status, 'unknown');
+      assert.equal(control.evidenceCoverage.assessed, 0);
+      assert.match(control.finding, /retained audit log streaming data/);
+    }
+    const covered = await collectWindow(apiUrl, { vectors: [], start, end: null });
+    assert.equal(covered.orgs.acme.auditLogEvents.data.temporalCoverage.complete, true);
+    assert.equal(assess({ rubric, evidence: covered }).controls.find((c) => c.id === 'PB-06').status, 'pass');
+  }
+  const server = await collectWindow('https://github.example/api/v3', { vectors: [], start: before, end: null });
+  assert.deepEqual(server.orgs.acme.auditLogEvents.data.temporalCoverage, {
+    retentionDays: null, availableFrom: null, complete: null,
+  });
+  assert.equal(assess({ rubric, evidence: server }).controls.find((c) => c.id === 'PB-06').status, 'unknown');
+});
+
 test('run starts the dashboard after collecting incident-window evidence', async (t) => {
   const api = http.createServer((req, res) => {
     res.writeHead(404, { 'Content-Type': 'application/json' });

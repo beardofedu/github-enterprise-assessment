@@ -66,13 +66,25 @@ function postBreachPerOrg(evidence, key, fn, label, labels = {}) {
   const truncated = Object.entries(evidence.orgs || {})
     .filter(([, org]) => org[key]?.ok && inventory(org[key].data).truncated)
     .map(([name]) => name);
-  if (!truncated.length) return evaluated;
+  const retentionLimited = Object.entries(evidence.orgs || {})
+    .filter(([, org]) => org[key]?.ok && org[key].data?.temporalCoverage && org[key].data.temporalCoverage.complete !== true)
+    .map(([name]) => name);
+  if (!truncated.length && !retentionLimited.length) return evaluated;
   const breakdown = evaluated.details.breakdown;
-  const items = breakdown.items.map((item) => truncated.includes(item.name)
-    ? { ...item, status: 'unknown', note: [item.note, 'Inventory truncated; not all items could be reviewed.'].filter(Boolean).join(' ') }
-    : item);
-  return result('unknown', `${evaluated.finding} The ${label} inventory was truncated for ${listSome(truncated)}; not all items could be reviewed.`, {
-    ...evaluated.details, breakdown: { ...breakdown, items, truncated: true },
+  const retentionNote = 'Audit log retention coverage is incomplete or unverified for the requested incident window; review retained audit log streaming data.';
+  const items = breakdown.items.map((item) => {
+    const limitations = [
+      truncated.includes(item.name) ? 'Inventory truncated; not all items could be reviewed.' : '',
+      retentionLimited.includes(item.name) ? retentionNote : '',
+    ].filter(Boolean);
+    return limitations.length ? { ...item, status: 'unknown', note: [item.note, ...limitations].filter(Boolean).join(' ') } : item;
+  });
+  const limitations = [
+    truncated.length ? `The ${label} inventory was truncated for ${listSome(truncated)}; not all items could be reviewed.` : '',
+    retentionLimited.length ? `${retentionNote} Affected organizations: ${listSome(retentionLimited)}.` : '',
+  ].filter(Boolean).join(' ');
+  return result('unknown', `${evaluated.finding} ${limitations}`, {
+    ...evaluated.details, breakdown: { ...breakdown, items, truncated: Boolean(truncated.length) },
   });
 }
 
@@ -381,10 +393,13 @@ export const checks = {
     });
   },
   'PB-06': (ev) =>
-    postBreachPerOrg(ev, 'auditLogEvents', ({ highRisk, truncated }) => {
+    postBreachPerOrg(ev, 'auditLogEvents', ({ highRisk, truncated, temporalCoverage }) => {
       const entries = Object.entries(highRisk).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
       const total = entries.reduce((sum, [, n]) => sum + n, 0);
-      if (!total) return truncated ? { status: 'unknown', note: 'the incident window exceeded the 1,000-event scan limit; use audit log streaming or a shorter window' } : { status: 'pass' };
+      if (!total) {
+        if (temporalCoverage && temporalCoverage.complete !== true) return { status: 'unknown', note: 'audit log retention coverage is incomplete or unverified; review retained audit log streaming data' };
+        return truncated ? { status: 'unknown', note: 'the incident window exceeded the 1,000-event scan limit; use audit log streaming or a shorter window' } : { status: 'pass' };
+      }
       return { status: 'partial', note: `${total}${truncated ? '+' : ''} high-risk events: ${listSome(entries.map(([action, n]) => `${action} ×${n}`), 4)}` };
     }, 'no unreviewed high-risk audit log events in the incident window', { pass: 'None to review', partial: 'Review required' }),
   'PB-07': (ev) =>

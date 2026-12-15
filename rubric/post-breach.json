@@ -202,7 +202,7 @@
       "description": "The organization audit log records the membership, credential, integration, and policy changes an attacker typically makes to keep access or widen impact.",
       "remediation": "Review each high-risk event with the actor or their manager. Reverse unauthorized changes, and use the findings to update the incident timeline and scope.",
       "benefits": "Finds persistence and policy tampering that point-in-time configuration checks cannot see.",
-      "considerations": "The audit log query is limited to the incident window and to the first 1,000 events per organization. Git events (clones and pushes) are not included; use audit log streaming or the enterprise audit log for full coverage.",
+      "considerations": "The audit log query is limited to the incident window and to the first 1,000 events per organization. GitHub Cloud retains 180 days of web events; windows starting before that retention boundary remain unassessed and require retained audit log streaming data. Server retention is deployment-specific and must be verified separately. Git events (clones and pushes) are not included; use audit log streaming or the enterprise audit log for full coverage.",
       "references": [
         "https://docs.github.com/en/organizations/keeping-your-organization-secure/managing-security-settings-for-your-organization/reviewing-the-audit-log-for-your-organization"
       ]

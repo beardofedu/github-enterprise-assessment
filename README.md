@@ -93,6 +93,7 @@ The incident context is recorded in the evidence file. `serve` and `assess` use 
 **Confirming flagged findings.** Some checks flag items for human review rather than proving a problem: credentials authorized, webhooks or app installations changed, write-enabled deploy keys added, and high-risk audit events during the window. After you verify them, answer the matching question in the questionnaire. Confirmations are tied to the finding and evidence state reviewed; if either changes, the question must be answered again. The report keeps the automated finding next to your answer and records the source as `assessor-confirmed`.
 
 Audit evidence includes a digest of collected events so that event changes invalidate previous confirmations without storing raw event contents.
+Collection records GitHub Cloud's 180-day audit retention boundary. PB-06 remains unassessed when the requested window starts before that boundary, even if the API returns no events; review retained audit log streaming data instead. GitHub Enterprise Server retention is deployment-specific, so its temporal coverage remains unverified and requires assessor review.
 
 ### Keeping post-breach mappings current
 
