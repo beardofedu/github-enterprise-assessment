@@ -1026,6 +1026,7 @@
             "id": 1,
             "active": true,
             "host": "ci.octo-demo.example",
+            "https": true,
             "insecureSsl": false,
             "events": [
               "push"
@@ -1037,6 +1038,7 @@
             "id": 2,
             "active": true,
             "host": "collector.attacker.example",
+            "https": true,
             "insecureSsl": true,
             "events": [
               "*"
@@ -1754,6 +1756,7 @@
             "id": 3,
             "active": true,
             "host": "chat.octo-demo.example",
+            "https": true,
             "insecureSsl": false,
             "events": [
               "pull_request"

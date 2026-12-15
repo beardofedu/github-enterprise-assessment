@@ -113,7 +113,10 @@ export function resolveIncident(rubric, incident) {
   const known = new Map((rubric.incidentVectors || []).map((v) => [v.id, v]));
   for (const id of vectors) if (!known.has(id)) throw new Error(`Unknown incident vector '${id}'. Known vectors: ${[...known.keys()].join(', ') || 'none'}`);
   for (const [name, value] of [['start', start], ['end', end]]) {
-    if (value != null && (!DATE.test(value) || Number.isNaN(Date.parse(value)))) throw new Error(`Incident ${name} date must use YYYY-MM-DD`);
+    const parsed = value == null ? NaN : Date.parse(value);
+    if (value != null && (!DATE.test(value) || Number.isNaN(parsed) || new Date(parsed).toISOString().slice(0, 10) !== value)) {
+      throw new Error(`Incident ${name} date must use YYYY-MM-DD`);
+    }
   }
   if (start && end && end < start) throw new Error('Incident end date must not be before the start date');
   const selected = [...new Set(vectors)].map((id) => known.get(id));

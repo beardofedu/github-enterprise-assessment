@@ -151,7 +151,7 @@
       "description": "A webhook can silently send repository, member, and workflow events to an attacker-controlled endpoint.",
       "remediation": "Confirm the owner and destination of each webhook created or updated during the incident window and delete any you cannot verify. Enable SSL verification on every webhook and rotate webhook secrets.",
       "benefits": "Stops ongoing data exfiltration through event delivery and prevents interception of webhook payloads.",
-      "considerations": "Only organization-level webhooks are checked. Only destination host names are recorded, never full URLs, which can contain secrets. Repository webhooks need a separate review.",
+      "considerations": "Only organization-level webhooks are checked. Only destination host names and whether the URL uses HTTPS are recorded, never full URLs, which can contain secrets. Repository webhooks need a separate review.",
       "references": [
         "https://docs.github.com/en/webhooks/using-webhooks/best-practices-for-using-webhooks"
       ]

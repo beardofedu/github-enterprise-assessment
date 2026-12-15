@@ -500,7 +500,7 @@ test('post-breach profile collects incident evidence without secret values, key 
     '/orgs/acme/repos': { body: [{ name: 'r1', archived: false, fork: false, visibility: 'private' }] },
     '/orgs/acme/actions/secrets': { body: { total_count: 1, secrets: [{ name: 'NPM_TOKEN', updated_at: '2026-10-21T00:00:00Z', value: 'never-returned' }] } },
     '/orgs/acme/credential-authorizations': { body: [{ login: 'mona', credential_type: 'personal access token', credential_authorized_at: '2026-10-09T00:00:00Z', token_last_eight: 'abcd1234' }] },
-    '/orgs/acme/hooks': { body: [{ id: 1, active: true, config: { url: 'https://evil.example/hook?token=s3cret', insecure_ssl: '1' }, events: ['*'], created_at: '2026-10-10T00:00:00Z', updated_at: '2026-10-10T00:00:00Z' }] },
+    '/orgs/acme/hooks': { body: [{ id: 1, active: true, config: { url: 'http://evil.example/hook?token=s3cret', insecure_ssl: '1' }, events: ['*'], created_at: '2026-10-10T00:00:00Z', updated_at: '2026-10-10T00:00:00Z' }] },
     '/orgs/acme/installations': { body: { total_count: 1, installations: [{ app_slug: 'helper', created_at: '2026-10-11T00:00:00Z', updated_at: '2026-10-11T00:00:00Z', repository_selection: 'all' }] } },
     '/orgs/acme/audit-log': { body: [{ action: 'hook.create' }, { action: 'repo.create' }, { action: 'org.update_member' }, { action: 'hook.create' }] },
     '/repos/acme/r1/keys': { body: [{ id: 9, key: 'ssh-ed25519 AAAA', read_only: false, created_at: '2026-10-12T00:00:00Z' }] },
@@ -513,6 +513,7 @@ test('post-breach profile collects incident evidence without secret values, key 
   assert.deepEqual(org.orgSecrets.data.items, [{ name: 'NPM_TOKEN', updated_at: '2026-10-21T00:00:00Z' }]);
   assert.deepEqual(org.credentialAuthorizations.data, { items: [{ login: 'mona', type: 'personal access token', authorizedAt: '2026-10-09T00:00:00Z', accessedAt: null }], truncated: false });
   assert.equal(org.webhooks.data.items[0].host, 'evil.example');
+  assert.equal(org.webhooks.data.items[0].https, false);
   assert.equal(org.webhooks.data.items[0].insecureSsl, true);
   assert.deepEqual(org.appInstallations.data.items[0].app, 'helper');
   assert.deepEqual(org.auditLogEvents.data.highRisk, { 'hook.create': 2, 'org.update_member': 1 });

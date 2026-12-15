@@ -313,7 +313,7 @@ export const checks = {
   },
   'PB-02': (ev) => {
     const window = incidentWindow(ev);
-    return perOrg(ev, 'credentialAuthorizations', ({ items, truncated }) => {
+    return postBreachPerOrg(ev, 'credentialAuthorizations', ({ items, truncated }) => {
       if (!window) return { status: 'unknown', note: NO_START };
       const recent = items.filter((c) => inWindow(window, c.authorizedAt));
       if (!recent.length) return truncated ? { status: 'unknown', note: 'credential list was truncated; not all authorizations were reviewed' } : { status: 'pass' };
@@ -323,10 +323,17 @@ export const checks = {
   },
   'PB-03': (ev) => {
     const window = incidentWindow(ev);
-    return postBreachPerOrg(ev, 'webhooks', (data) => {
+    const evaluated = postBreachPerOrg(ev, 'webhooks', (data) => {
       const { items: hooks } = inventory(data);
       const insecure = hooks.filter((h) => h.insecureSsl);
-      if (insecure.length) return { status: 'fail', note: `${insecure.length} webhook(s) skip TLS verification (${listSome(insecure.map((h) => h.host), 3)})` };
+      const nonHttps = hooks.filter((h) => h.https === false);
+      if (insecure.length || nonHttps.length) {
+        const findings = [];
+        if (insecure.length) findings.push(`${insecure.length} webhook(s) skip TLS verification (${listSome(insecure.map((h) => h.host), 3)})`);
+        if (nonHttps.length) findings.push(`${nonHttps.length} webhook(s) use non-HTTPS URLs (${listSome(nonHttps.map((h) => h.host), 3)})`);
+        return { status: 'fail', note: findings.join('; ') };
+      }
+      if (hooks.some((h) => h.https == null)) return { status: 'unknown', note: 'could not verify the URL scheme for every webhook' };
       if (inventory(data).truncated) return { status: 'unknown', note: 'webhook inventory was truncated; not all hooks were reviewed' };
       if (!hooks.length) return { status: 'pass' };
       if (!window) return { status: 'partial', note: `${NO_START}; review all ${hooks.length} webhook(s)` };
@@ -334,6 +341,13 @@ export const checks = {
       if (!changed.length) return { status: 'pass' };
       return { status: 'partial', note: `${changed.length} webhook(s) created or changed during the incident window (${listSome(changed.map((h) => h.host), 3)})` };
     }, 'verified organization webhooks with TLS verification');
+    const unknownScheme = Object.entries(ev.orgs || {})
+      .filter(([, org]) => org.webhooks?.ok && inventory(org.webhooks.data).items.some((hook) => hook.https == null))
+      .map(([name]) => name);
+    if (evaluated.status === 'pass' && unknownScheme.length) {
+      return result('unknown', `${evaluated.finding} HTTPS status could not be verified for ${listSome(unknownScheme)}.`, evaluated.details);
+    }
+    return evaluated;
   },
   'PB-04': (ev) => {
     const window = incidentWindow(ev);
@@ -361,7 +375,7 @@ export const checks = {
     });
   },
   'PB-06': (ev) =>
-    perOrg(ev, 'auditLogEvents', ({ highRisk, truncated }) => {
+    postBreachPerOrg(ev, 'auditLogEvents', ({ highRisk, truncated }) => {
       const entries = Object.entries(highRisk).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
       const total = entries.reduce((sum, [, n]) => sum + n, 0);
       if (!total) return truncated ? { status: 'unknown', note: 'the incident window exceeded the 1,000-event scan limit; use audit log streaming or a shorter window' } : { status: 'pass' };

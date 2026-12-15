@@ -20,6 +20,9 @@ function collectPostBreach(client, o, incident) {
   const hostOf = (url) => {
     try { return new URL(url).hostname; } catch { return 'unparseable URL'; }
   };
+  const httpsOf = (url) => {
+    try { return new URL(url).protocol === 'https:'; } catch { return null; }
+  };
   return {
     orgSecrets: probe(async () => {
       const { items, truncated } = await client.paginate(`/orgs/${o}/actions/secrets?per_page=100`, { max: 1000, pick: (d) => d.secrets });
@@ -35,7 +38,7 @@ function collectPostBreach(client, o, incident) {
     webhooks: probe(async () => {
       const { items, truncated } = await client.paginate(`/orgs/${o}/hooks?per_page=100`, { max: 500 });
       return { items: items.map((h) => ({
-        id: h.id, active: Boolean(h.active), host: hostOf(h.config?.url), insecureSsl: String(h.config?.insecure_ssl ?? '0') === '1',
+        id: h.id, active: Boolean(h.active), host: hostOf(h.config?.url), https: httpsOf(h.config?.url), insecureSsl: String(h.config?.insecure_ssl ?? '0') === '1',
         events: h.events || [], createdAt: h.created_at, updatedAt: h.updated_at,
       })), truncated };
     }),

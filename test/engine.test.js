@@ -370,6 +370,8 @@ test('incident entry points boost related improvements and are recorded in the r
 test('incident intake rejects unknown vectors and invalid windows', () => {
   assert.throws(() => resolveIncident(postBreach, { vectors: ['aliens'] }), /Unknown incident vector 'aliens'/);
   assert.throws(() => resolveIncident(postBreach, { vectors: [], start: '10/06/2026' }), /YYYY-MM-DD/);
+  assert.throws(() => resolveIncident(postBreach, { vectors: [], start: '2026-02-31' }), /YYYY-MM-DD/);
+  assert.throws(() => resolveIncident(postBreach, { vectors: [], end: '2026-02-31' }), /YYYY-MM-DD/);
   assert.throws(() => resolveIncident(postBreach, { vectors: [], start: '2026-10-20', end: '2026-10-06' }), /before the start/);
   assert.equal(resolveIncident(postBreach, null), null);
   // Post-breach evidence remains assessable with the Well-Architected rubric.
@@ -400,6 +402,23 @@ test('post-breach checks do not pass when evidence lists were truncated', () => 
   assert.equal(knownFailure.status, 'partial');
   assert.match(knownFailure.finding, /STALE_SECRET/);
   assert.throws(() => validateRubric({ ...postBreach, highRiskAuditActions: ['hook.create', 'hook.create'] }), /highRiskAuditActions/);
+});
+
+test('truncated post-breach organization inventories prevent aggregate passes', () => {
+  const credentials = structuredClone(breachSample);
+  for (const org of Object.values(credentials.orgs)) {
+    org.credentialAuthorizations.data = { items: [], truncated: false };
+  }
+  credentials.orgs['octo-platform'].credentialAuthorizations.data.truncated = true;
+  assert.equal(byId(assess({ rubric: postBreach, evidence: credentials }), 'PB-02').status, 'unknown');
+
+  const audit = structuredClone(breachSample);
+  for (const org of Object.values(audit.orgs)) {
+    org.auditLogEvents.data.highRisk = {};
+    org.auditLogEvents.data.truncated = false;
+  }
+  audit.orgs['octo-platform'].auditLogEvents.data.truncated = true;
+  assert.equal(byId(assess({ rubric: postBreach, evidence: audit }), 'PB-06').status, 'unknown');
 });
 
 test('post-breach webhook, installation, and deploy-key truncation remains unassessed', () => {
@@ -445,6 +464,29 @@ test('window-dependent post-breach checks evaluate the incident window', () => {
   const preexistingResult = byId(assess({ rubric: postBreach, evidence: preexistingInsecure }), 'PB-03');
   assert.notEqual(preexistingResult.status, 'pass');
   assert.match(preexistingResult.finding, /skip TLS verification/);
+
+  const nonHttps = structuredClone(breachSample);
+  const hook = nonHttps.orgs['octo-retail'].webhooks.data[0];
+  hook.https = false;
+  hook.insecureSsl = false;
+  hook.createdAt = '2020-01-01T00:00:00Z';
+  hook.updatedAt = '2020-01-01T00:00:00Z';
+  const nonHttpsResult = byId(assess({ rubric: postBreach, evidence: nonHttps }), 'PB-03');
+  assert.equal(nonHttpsResult.status, 'fail');
+  assert.match(nonHttpsResult.finding, /use non-HTTPS URLs/);
+
+  const unknownScheme = structuredClone(breachSample);
+  for (const org of Object.values(unknownScheme.orgs)) {
+    for (const remaining of org.webhooks.data) {
+      remaining.https = true;
+      remaining.insecureSsl = false;
+      remaining.createdAt = '2020-01-01T00:00:00Z';
+      remaining.updatedAt = '2020-01-01T00:00:00Z';
+    }
+  }
+  delete unknownScheme.orgs['octo-retail'].webhooks.data[0].https;
+  const unknownSchemeResult = byId(assess({ rubric: postBreach, evidence: unknownScheme }), 'PB-03');
+  assert.equal(unknownSchemeResult.status, 'unknown');
 });
 
 test('assessor answers confirm flagged review findings but cannot override passing checks', () => {
