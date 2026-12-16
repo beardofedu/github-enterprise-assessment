@@ -26,56 +26,114 @@ const lifecycle = installLifecycle({
   },
 });
 
-const HELP = `gh-waf-assess — assess a GitHub Enterprise against the GitHub Well-Architected Framework
+const profileHelp = [
+  ['--profile NAME', 'Select well-architected or post-breach. Defaults to well-architected, or to the profile in the evidence for assess and serve.'],
+  ['--rubric FILE', 'Use a custom rubric JSON instead of the built-in rubric.'],
+];
+const vectorHelp = ['--incident-vectors IDS', 'Comma-separated post-breach entry points. List IDs with rubric --profile post-breach.'];
+const evidenceHelp = [
+  ['--evidence FILE', 'Read an evidence JSON file produced by collect or run.'],
+  ['--answers FILE', 'Use this questionnaire answers file (default: answers.json).'],
+];
+const portHelp = ['--port PORT', 'Dashboard port (default: 4173). The server binds to 127.0.0.1 only.'];
+const collectHelp = [
+  ['--enterprise SLUG', 'Include enterprise-level checks and discover its organizations.'],
+  ['--orgs ORGS', 'Limit collection to a comma-separated list of organizations. Without --enterprise or --orgs, collect organizations visible to the token.'],
+  ['--use-token-orgs', 'Fall back to token-visible organizations if the enterprise is not accessible. Interactive sessions can confirm this fallback.'],
+  ['--api-url URL', 'REST API base URL (default: GITHUB_API_URL or https://api.github.com). For GHES, use https://HOST/api/v3.'],
+  ['--sample N', 'Active repositories per organization to deep-inspect (default: 25).'],
+  ['--sample-strategy NAME', 'Select recent (default) or stratified by visibility with stable seeded selection.'],
+  ['--sample-seed SEED', 'Seed for stratified selection (default: github-enterprise-assessment).'],
+  ['--max-repos N', 'Maximum repositories inventoried per organization (default: 1000).'],
+  ['--duration MINUTES', 'Spread API requests across at least this many minutes.'],
+  ['--out FILE', 'Save the evidence JSON here (default: evidence.json).'],
+  ...profileHelp,
+  vectorHelp,
+  ['--incident-start YYYY-MM-DD', 'Post-breach start date; bounds audit log and rotation checks.'],
+  ['--incident-end YYYY-MM-DD', 'Post-breach end date, inclusive (default: present).'],
+];
+const reportOutHelp = ['--out FILE', 'Write the report to a file instead of standard output.'];
+const collectionNotes = 'Authentication: uses GH_TOKEN, GITHUB_TOKEN, or `gh auth token` for read-only collection.\nFor post-breach reviews after containment, use --profile post-breach. Interactive sessions prompt for missing incident details.';
+
+const commandHelp = {
+  run: {
+    summary: 'Collect evidence and start the local dashboard.',
+    usage: ['[--enterprise SLUG] [--orgs ORGS] [options]'],
+    example: '--enterprise my-enterprise',
+    options: [...collectHelp, evidenceHelp[1], portHelp],
+    notes: collectionNotes,
+  },
+  collect: {
+    summary: 'Collect GitHub configuration evidence into a JSON file.',
+    usage: ['[--enterprise SLUG] [--orgs ORGS] [options]'],
+    example: '--enterprise my-enterprise --out evidence.json',
+    options: collectHelp,
+    notes: collectionNotes,
+  },
+  assess: {
+    summary: 'Score saved evidence and generate an assessment report.',
+    usage: ['--evidence FILE [options]'],
+    example: '--evidence evidence.json --format json --out assessment.json',
+    options: [...evidenceHelp, ...profileHelp, vectorHelp, ['--format md|json|html', 'Report format (default: md).'], reportOutHelp,
+      ['--fail-under N', 'Exit with code 2 if the overall score is below N.']],
+    notes: 'Use --incident-vectors to reprioritize saved post-breach findings. To change the incident dates, collect evidence again.',
+  },
+  compare: {
+    summary: 'Compare two saved assessment JSON reports.',
+    usage: ['--before FILE --after FILE [options]'],
+    example: '--before old.json --after new.json',
+    options: [['--before FILE', 'Earlier assessment JSON report.'], ['--after FILE', 'Later assessment JSON report.'],
+      ['--format md|json', 'Comparison format (default: md).'], reportOutHelp],
+  },
+  serve: {
+    summary: 'Open the local dashboard with saved or demo evidence.',
+    usage: ['--evidence FILE [options]', '--demo [options]'],
+    example: '--demo --skip-update-check',
+    options: [...evidenceHelp, ...profileHelp, vectorHelp, portHelp,
+      ['--demo', 'Use bundled fictional evidence and a profile-specific demo answers file by default.']],
+    notes: 'Use --incident-vectors to reprioritize saved post-breach findings. To change the incident dates, collect evidence again.',
+  },
+  rubric: {
+    summary: 'List rubric controls and any incident entry points.',
+    usage: ['[--profile NAME] [--rubric FILE]'],
+    example: '--profile post-breach',
+    options: profileHelp,
+  },
+};
+
+function showHelp(command) {
+  if (command && !Object.hasOwn(commandHelp, command)) fail(`Unknown command '${command}'. See 'gh-waf-assess help'.`);
+  if (!command) {
+    process.stdout.write(`gh-waf-assess — assess a GitHub Enterprise against the GitHub Well-Architected Framework
 
 Usage:
-  gh-waf-assess run      --enterprise <slug> [collect options] [serve options]
-  gh-waf-assess collect  --enterprise <slug> [--orgs a,b] [--use-token-orgs] [--api-url URL] [--sample 25] [--max-repos 1000] [--duration MINUTES] [--out evidence.json]
-  gh-waf-assess assess   --evidence evidence.json [--answers answers.json] [--format md|json|html] [--out FILE] [--fail-under N]
-  gh-waf-assess compare  --before assessment-old.json --after assessment-new.json [--format md|json] [--out FILE]
-  gh-waf-assess serve    --evidence evidence.json [--answers answers.json] [--port 4173]
-  gh-waf-assess serve    --demo [--profile post-breach]
-  gh-waf-assess rubric   [--profile NAME | --rubric FILE]
+  gh-waf-assess <command> [options]
+  gh-waf-assess help [command]
+  gh-waf-assess [command] --help
 
-Post-breach review (after incident response has contained the attacker):
-  gh-waf-assess run --profile post-breach --enterprise <slug> \
-    --incident-vectors leaked-credential,supply-chain --incident-start 2026-11-01 [--incident-end 2026-11-20]
-  Interactive sessions are prompted for missing incident details. List entry points with
-  \`gh-waf-assess rubric --profile post-breach\`.
+Commands:
+${Object.entries(commandHelp).map(([name, { summary }]) => `  ${name.padEnd(9)}${summary}`).join('\n')}
+  help     Show general or command-specific help.
+
+Use --help or -h for options and an example. Help works offline.
+Pass --skip-update-check to skip the startup update check on other commands.
+`);
+    return;
+  }
+  const { summary, usage, example, options, notes } = commandHelp[command];
+  process.stdout.write(`${summary}
+
+Usage:
+${usage.map((args) => `  gh-waf-assess ${command} ${args}`).join('\n')}
 
 Options:
-  --enterprise   Enterprise slug (enables enterprise-level checks and org discovery)
-  --orgs         Comma-separated organizations to assess (default: all orgs in the enterprise)
-  --use-token-orgs  If the enterprise is not available to the token, assess organizations visible to the
-                 token instead of stopping (interactive sessions are prompted)
-  --api-url      REST API base URL (default https://api.github.com; GHES: https://HOST/api/v3)
-  --sample       Active repositories per org to deep-inspect for CODEOWNERS/workflows (default 25)
-  --sample-strategy  recent (default) or stratified by visibility with stable seeded selection
-  --sample-seed  Seed for stratified selection (default github-enterprise-assessment)
-  --max-repos    Maximum repositories inventoried per org (default 1000)
-  --duration     Spread API requests across at least this many minutes
-  --evidence     Evidence file produced by \`collect\`
-  --answers      Questionnaire answers file (default answers.json)
-  --before       Earlier assessment JSON report for comparison
-  --after        Later assessment JSON report for comparison
-  --profile      Assessment profile: well-architected (default) or post-breach. serve and assess
-                 default to the profile recorded in the evidence file
-  --incident-vectors  Post-breach entry points (comma-separated vector IDs). serve and assess can
-                 override the vectors recorded in the evidence to reprioritize findings
-  --incident-start    Post-breach incident start date (YYYY-MM-DD); bounds audit log and rotation checks
-  --incident-end      Post-breach incident end date (YYYY-MM-DD, inclusive; default: present)
-  --rubric       Custom rubric JSON (default: the selected profile's built-in rubric)
-  --format       Report format for \`assess\`: md, json, or html (default md)
-  --out          Output file (default: evidence.json for collect, stdout for assess)
-  --fail-under   Exit with code 2 when the overall score is below N (useful in automation)
-  --port         Dashboard port (default 4173; bound to 127.0.0.1 only)
-  --demo         Serve the dashboard with bundled sample evidence
-  --skip-update-check  Do not contact GitHub for application updates (offline/automation)
+${[...options, ['--skip-update-check', 'Do not contact GitHub for application updates.'], ['-h, --help', 'Show this help.']]
+    .map(([flag, description]) => `  ${flag}\n      ${description}`).join('\n')}
 
-Authentication: uses GH_TOKEN, GITHUB_TOKEN, or \`gh auth token\`. All API calls are read-only.
-Startup checks the public application repository on GitHub; interactive clean main checkouts
-can install an update after confirmation. No assessment data or tokens are sent by this check.
-`;
+Example:
+  gh-waf-assess ${command} ${example}
+${notes ? `\n${notes}\n` : ''}`);
+}
 
 const options = {
   enterprise: { type: 'string' },
@@ -293,12 +351,17 @@ async function main() {
     fail(err.message);
   }
   const { values, positionals } = parsed;
-  const command = positionals[0];
-  if (values.help || !command) {
-    process.stdout.write(HELP);
+  const [command, topic, ...rest] = positionals;
+  if (command === 'help') {
+    if (rest.length) fail('Usage: gh-waf-assess help [command]');
+    showHelp(topic);
     return;
   }
-  if (!['collect', 'assess', 'compare', 'serve', 'run', 'rubric'].includes(command)) {
+  if (values.help || !command) {
+    showHelp(command);
+    return;
+  }
+  if (!Object.hasOwn(commandHelp, command)) {
     fail(`Unknown command '${command}'. Run with --help.`);
   }
   if (!values['skip-update-check'] && await checkForUpdates({

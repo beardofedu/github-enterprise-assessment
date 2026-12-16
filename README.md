@@ -60,7 +60,9 @@ node bin/gh-waf-assess.js assess --evidence evidence.json --answers answers.json
 node bin/gh-waf-assess.js assess --evidence evidence.json --answers answers.json --format html --out reports/assessment.html
 ```
 
-Reports can also be downloaded from the dashboard. HTML reports include Primer CSS so they retain their styling when opened offline. Use `--format json` for machine-readable output, and `--fail-under N` to exit with code 2 when the overall score is below a threshold. See `node bin/gh-waf-assess.js --help` for all options.
+Reports can also be downloaded from the dashboard. HTML reports include Primer CSS so they retain their styling when opened offline. Use `--format json` for machine-readable output, and `--fail-under N` to exit with code 2 when the overall score is below a threshold.
+
+Run `node bin/gh-waf-assess.js help` to list commands. For usage, options, and an example for one command, run `node bin/gh-waf-assess.js help collect` or `node bin/gh-waf-assess.js collect --help`. Help works offline.
 
 To compare two saved JSON assessment reports, run `node bin/gh-waf-assess.js compare --before old-assessment.json --after new-assessment.json --skip-update-check`. The comparison lists observed status transitions and warns when rubric, scope, sampling, or evidence availability changed, or when older reports lack comparison metadata. A transition is not proof of remediation: verify comparable access, scope, and evidence, particularly when warnings appear. Add `--format json` for machine-readable output. Keep both reports secure.
 

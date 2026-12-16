@@ -11,21 +11,28 @@
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
   <header class="Header flex-wrap px-3 px-md-5">
-    <nav class="d-flex flex-wrap flex-items-center width-full" aria-label="Main navigation">
+    <nav class="d-flex flex-wrap flex-items-center width-full" aria-label="Site links">
       <div class="Header-item Header-item--full"><a class="Header-link f4 d-flex flex-items-center" href="index.html"><svg class="octicon mr-2" height="24" width="24" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z"></path></svg>GitHub Enterprise Assessment</a></div>
-      <div class="Header-item"><a class="Header-link" href="index.html">User guide</a></div>
-      <div class="Header-item"><a class="Header-link" href="remediation-scripts.html" aria-current="page">Remediation scripts</a></div>
-      <div class="Header-item"><a class="Header-link" href="changelog.html">Changelog</a></div>
       <div class="Header-item mr-0"><a class="Header-link" href="https://github.com/beardofedu/github-enterprise-assessment">Source on GitHub</a></div>
     </nav>
   </header>
-  <main id="main" class="container-lg px-3 px-md-5 py-6">
+  <div class="docs-layout">
+  <nav class="docs-nav" aria-label="Documentation">
+    <p class="text-bold mb-2">Documentation</p>
+    <ul class="list-style-none">
+      <li><a href="index.html">User guide</a></li>
+      <li><a href="remediation-scripts.html" aria-current="page">Remediation scripts</a></li>
+      <li><a href="changelog.html">Changelog</a></li>
+    </ul>
+  </nav>
+  <main id="main" class="docs-content" tabindex="-1">
     <p class="Label Label--accent mb-3">Optional · Manual · Separate credential</p>
-    <h1 class="f1 lh-condensed mb-3 col-lg-9">Remediation scripts and the tokens they need</h1>
-    <p class="f3 color-fg-muted col-lg-9 mb-4">Some exported tasks include a Bash script that an administrator can review and run to change a setting. The assessment stays read-only: it generates the script as text and never runs it.</p>
-    <p class="flash flash-warn my-3">Scripts change enterprise settings that can block developers, consume Advanced Security licenses, or remove access. Agree on the change with the owners, follow your change-control process, and run a dry run first.</p>
+    <h1 class="f1 lh-condensed mb-3">Remediation scripts and the tokens they need</h1>
+    <p class="f3 color-fg-muted mb-4">Some exported tasks include a Bash script that an administrator can review and run to change a setting. The assessment stays read-only: it generates the script as text and never runs it.</p>
+    <p class="flash flash-warn my-3"><strong>Run a dry run first.</strong> Scripts can block developers, consume Advanced Security licenses, or remove access. Agree on the change with the owners and follow your change-control process.</p>
     <nav class="Box color-bg-subtle px-3 py-2 my-4" aria-label="On this page">
-      <ul class="toc list-style-none d-flex flex-wrap">
+      <p class="text-bold mt-2 mb-1">On this page</p>
+      <ul class="toc list-style-none">
         <li><a class="Link--primary" href="#how">How scripts work</a></li>
         <li><a class="Link--primary" href="#token">Create a token</a></li>
         <li><a class="Link--primary" href="#run">Run a script</a></li>
@@ -157,6 +164,7 @@ bash gov-05-remediate.sh --apply</code></pre>
       <p>See the <a href="index.html#export">user guide</a> for exporting tasks and the <a href="changelog.html">changelog</a> for project changes.</p>
     </section>
   </main>
+  </div>
   <footer class="border-top color-bg-subtle">
     <p class="container-lg px-3 px-md-5 py-4 mb-0 f6 color-fg-muted">Independent assessment tooling. Documentation on GitHub Pages; your assessment runs locally. <a href="https://github.com/beardofedu/github-enterprise-assessment/blob/main/LICENSE">MIT License</a>.</p>
   </footer>
