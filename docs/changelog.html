@@ -11,22 +11,37 @@
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
   <header class="Header flex-wrap px-3 px-md-5">
-    <nav class="d-flex flex-wrap flex-items-center width-full" aria-label="Main navigation">
+    <nav class="d-flex flex-wrap flex-items-center width-full" aria-label="Site links">
       <div class="Header-item Header-item--full"><a class="Header-link f4 d-flex flex-items-center" href="index.html"><svg class="octicon mr-2" height="24" width="24" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z"></path></svg>GitHub Enterprise Assessment</a></div>
-      <div class="Header-item"><a class="Header-link" href="index.html">User guide</a></div>
-      <div class="Header-item"><a class="Header-link" href="remediation-scripts.html">Remediation scripts</a></div>
-      <div class="Header-item"><a class="Header-link" href="changelog.html" aria-current="page">Changelog</a></div>
       <div class="Header-item mr-0"><a class="Header-link" href="https://github.com/beardofedu/github-enterprise-assessment">Source on GitHub</a></div>
     </nav>
   </header>
-  <main id="main" class="container-lg px-3 px-md-5 py-6">
+  <div class="docs-layout">
+  <nav class="docs-nav" aria-label="Documentation">
+    <p class="text-bold mb-2">Documentation</p>
+    <ul class="list-style-none">
+      <li><a href="index.html">User guide</a></li>
+      <li><a href="remediation-scripts.html">Remediation scripts</a></li>
+      <li><a href="changelog.html" aria-current="page">Changelog</a></li>
+    </ul>
+  </nav>
+  <main id="main" class="docs-content" tabindex="-1">
     <p class="Label Label--accent mb-3">Project updates</p>
-    <h1 class="f1 lh-condensed mb-3 col-lg-9">Changelog</h1>
-    <p class="f3 color-fg-muted col-lg-9 mb-4">User-facing changes to the tool and its documentation. Entries describe project changes, not upstream GitHub product announcements.</p>
+    <h1 class="f1 lh-condensed mb-3">Changelog</h1>
+    <p class="f3 color-fg-muted mb-4">User-facing changes to the tool and its documentation. Entries describe project changes, not upstream GitHub product announcements.</p>
+    <nav class="Box color-bg-subtle px-3 py-2 my-4" aria-label="On this page">
+      <p class="text-bold mt-2 mb-1">On this page</p>
+      <ul class="toc list-style-none">
+        <li><a class="Link--primary" href="#unreleased">Unreleased</a></li>
+        <li><a class="Link--primary" href="#updates-and-shutdown">Application updates and clean shutdown</a></li>
+        <li><a class="Link--primary" href="#upstream">GitHub product updates</a></li>
+      </ul>
+    </nav>
     <section class="markdown-body mt-6" id="unreleased">
       <h2>Unreleased</h2>
       <h3>Added</h3>
       <ul>
+        <li><a href="index.html#cli-help">Command-line help</a> for every command, including its options and an example.</li>
         <li>A <a href="index.html#post-breach">post-breach hardening review profile</a> (<code>--profile post-breach</code>) with incident intake for entry points and the incident window, incident-aware prioritization, extra read-only evidence for secret rotation, credential authorizations, webhooks, app installations, deploy keys, and high-risk audit log events, and assessor confirmation of findings flagged for review. Includes a fictional demo (<code>serve --demo --profile post-breach</code>).</li>
         <li>A daily agentic workflow that reviews official GitHub changes and proposes updates to the post-breach entry point mappings and guidance links in a draft pull request.</li>
         <li><a href="remediation-scripts.html">Optional remediation scripts</a> in <a href="index.html#remediation-scripts">downloaded tasks</a> for base permission, public repository creation, rulesets, code security configurations, allowed actions, and default <code>GITHUB_TOKEN</code> permissions. Scripts are pre-filled from evidence, dry-run by default, require a separate token for <code>--apply</code>, and are never run by the tool. The guide lists the <a href="remediation-scripts.html#settings">token access for each setting</a>.</li>
@@ -36,6 +51,7 @@
       </ul>
       <h3>Changed</h3>
       <ul>
+        <li>A Primer documentation sidebar, a narrower reading column, and clearer page outlines across the <a href="index.html">user guide</a>, <a href="remediation-scripts.html">remediation reference</a>, and changelog.</li>
         <li><a href="index.html#read-only">Enforced read-only assessment requests</a>: REST uses GET explicitly, GraphQL rejects non-query operations locally, and authenticated requests do not follow redirects. The guide distinguishes read-only app behavior from broader token permissions and local file writes.</li>
         <li>The documentation site now uses <a href="https://primer.style/css">Primer CSS</a>, the same design system as the dashboard, including automatic light and dark color modes.</li>
       </ul>
@@ -53,6 +69,7 @@
       <p>The separate <a href="https://github.com/beardofedu/github-enterprise-assessment/blob/main/docs/official-updates.md">official updates digest</a> tracks changes in GitHub Docs, Changelog, and Blog. Review current official guidance before implementing assessment recommendations.</p>
     </section>
   </main>
+  </div>
   <footer class="border-top color-bg-subtle">
     <p class="container-lg px-3 px-md-5 py-4 mb-0 f6 color-fg-muted"><a href="index.html">Back to the user guide</a> · <a href="https://github.com/beardofedu/github-enterprise-assessment/blob/main/CONTRIBUTING.md">Contribute</a></p>
   </footer>

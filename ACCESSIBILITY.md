@@ -1,7 +1,7 @@
 # Accessibility
 
-We aim to make the local dashboard and generated HTML reports usable by
-people with diverse abilities and assistive technologies.
+We aim to make the public documentation, local dashboard, and generated HTML
+reports usable by people with diverse abilities and assistive technologies.
 
 ## Testing and supported environments
 
@@ -12,6 +12,10 @@ navigation, reflow, and report styling and contrast.
 
 Run `npm run test:a11y` after installing the dependencies and Playwright's
 Chromium browser, as described in [CONTRIBUTING.md](CONTRIBUTING.md).
+
+Run `npm run test:docs` to check the documentation site's light and dark
+themes, narrow-screen reflow, and keyboard navigation. The site provides a
+skip-to-content link, a current-page indicator, and an on-page outline.
 
 ## Known limitations
 

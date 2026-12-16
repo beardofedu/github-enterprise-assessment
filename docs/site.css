@@ -1,11 +1,23 @@
 /* Primer CSS (primer.css) provides the styling; these rules cover only documentation-specific layout. */
-.skip-link { position: absolute; top: 8px; left: 16px; z-index: 100; padding: 8px 12px; background: var(--bgColor-default); transform: translateY(-200%); }
+.skip-link { position: absolute; top: 8px; left: 16px; z-index: 100; padding: 8px 12px; color: var(--fgColor-link); background: var(--bgColor-default); transform: translateY(-200%); }
 .skip-link:focus { transform: none; }
-.Header-link[aria-current="page"] { text-decoration: underline; text-underline-offset: 6px; }
-.toc { gap: 4px 24px; }
-.toc li { padding: 4px 0; }
+.Header-link { min-height: 24px; }
+.Header-item { min-width: 0; }
+.Header-item .octicon { flex: none; }
+.docs-layout { display: grid; grid-template-columns: minmax(0, 15rem) minmax(0, 1fr); max-width: 82rem; margin-inline: auto; }
+.docs-nav { padding: 24px 16px; border-inline-end: 1px solid var(--borderColor-default); }
+.docs-nav a { display: block; padding: 8px 12px; border-inline-start: 3px solid transparent; border-radius: 6px; color: var(--fgColor-default); }
+.docs-nav a:hover { background: var(--bgColor-muted); text-decoration: underline; }
+.docs-nav a[aria-current="page"] { border-inline-start-color: var(--fgColor-accent); background: var(--bgColor-accent-muted); font-weight: 600; }
+.docs-content { width: 100%; max-width: 82ch; padding: 32px clamp(16px, 4vw, 56px) 48px; font-size: 16px; overflow-wrap: anywhere; }
+.docs-content:focus-visible, a:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.docs-content:focus-visible { outline-offset: -2px; }
+.toc { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: 4px 16px; }
+.toc a { display: inline-block; padding-block: 4px; color: var(--fgColor-link); text-decoration: underline; text-underline-offset: 3px; }
 .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
-.markdown-body { font-size: 16px; scroll-margin-top: 16px; }
+.markdown-body { font-size: 16px; line-height: 1.65; }
+.docs-content [id] { scroll-margin-block-start: 16px; }
+.markdown-body a { text-decoration: underline; text-underline-offset: 3px; }
 .markdown-body figure { margin: 24px 0; }
 .markdown-body figure a { display: block; }
 .markdown-body img { display: block; width: 100%; height: auto; border: 1px solid var(--borderColor-default); border-radius: 6px; }
@@ -14,6 +26,9 @@
 .markdown-body code { overflow-wrap: anywhere; }
 .markdown-body dd { margin-left: 0; }
 @media (max-width: 767px) {
+  .docs-layout { grid-template-columns: minmax(0, 1fr); }
+  .docs-nav { padding-block: 12px; border-inline-end: 0; border-block-end: 1px solid var(--borderColor-default); }
+  .docs-content { padding-block-start: 24px; }
   .steps { grid-template-columns: 1fr; }
 }
 footer a { text-decoration: underline; }
